@@ -1,0 +1,6 @@
+{
+  "name": "Nimo",
+  "description": "Make studying your daily game with Nimo. Bite-sized lessons, exam prep, social study groups, and streaks built around the Ethiopian Grade 9-12 curriculum.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

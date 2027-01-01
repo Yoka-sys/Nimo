@@ -1,0 +1,310 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fredoka", "Nunito", ui-rounded, system-ui, sans-serif;
+  --font-sans: "Nunito", ui-rounded, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-kippy-green: #58cc02;
+  --color-kippy-green-dark: #46a302;
+  --color-kippy-green-soft: #d7ffb8;
+
+  --color-kippy-blue: #1cb0f6;
+  --color-kippy-blue-dark: #1899d6;
+  --color-kippy-blue-soft: #ddf4ff;
+
+  --color-kippy-gold: #ffc800;
+  --color-kippy-gold-dark: #e5a800;
+  --color-kippy-orange: #ff9600;
+  --color-kippy-orange-dark: #d97706;
+
+  --color-kippy-red: #ff4b4b;
+  --color-kippy-red-dark: #d93636;
+  --color-kippy-red-soft: #ffdfe0;
+
+  --color-kippy-purple: #7b5cff;
+  --color-kippy-purple-dark: #5e3fe0;
+  --color-kippy-purple-soft: #efeaff;
+
+  --color-kippy-ink: #3c3c3c;
+  --color-kippy-muted: #777777;
+  --color-kippy-surface: #f7f7f7;
+  --color-kippy-line: #e5e5e5;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #3c3c3c;
+    background-color: #ffffff;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    color: #f1f5f9;
+    background-color: #131f24;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #3c3c3c;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  html.dark body {
+    background-color: #131f24;
+    color: #f1f5f9;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+/* Tactile 3D button system */
+.btn-3d {
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 110ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms ease,
+    border-color 150ms ease;
+  user-select: none;
+}
+
+.btn-3d:active:not(:disabled) {
+  transform: translateY(3px);
+}
+
+.btn-3d-green {
+  background-color: #58cc02;
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #46a302;
+}
+.btn-3d-green:hover:not(:disabled) {
+  background-color: #61e002;
+}
+.btn-3d-green:active:not(:disabled) {
+  box-shadow: 0 1px 0 #46a302;
+}
+
+.btn-3d-blue {
+  background-color: #1cb0f6;
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #1899d6;
+}
+.btn-3d-blue:hover:not(:disabled) {
+  background-color: #29baff;
+}
+.btn-3d-blue:active:not(:disabled) {
+  box-shadow: 0 1px 0 #1899d6;
+}
+
+.btn-3d-orange {
+  background-color: #ff9600;
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #d97706;
+}
+.btn-3d-orange:hover:not(:disabled) {
+  background-color: #ffa31a;
+}
+.btn-3d-orange:active:not(:disabled) {
+  box-shadow: 0 1px 0 #d97706;
+}
+
+.btn-3d-gold {
+  background-color: #ffc800;
+  color: #3c3c3c;
+  border: 0;
+  box-shadow: 0 4px 0 #d9a000;
+}
+.btn-3d-gold:hover:not(:disabled) {
+  background-color: #ffd11f;
+}
+.btn-3d-gold:active:not(:disabled) {
+  box-shadow: 0 1px 0 #d9a000;
+}
+
+.btn-3d-red {
+  background-color: #ff4b4b;
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #d93636;
+}
+.btn-3d-red:hover:not(:disabled) {
+  background-color: #ff5c5c;
+}
+.btn-3d-red:active:not(:disabled) {
+  box-shadow: 0 1px 0 #d93636;
+}
+
+.btn-3d-purple {
+  background-color: #7b5cff;
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #5e3fe0;
+}
+.btn-3d-purple:hover:not(:disabled) {
+  background-color: #8b6eff;
+}
+.btn-3d-purple:active:not(:disabled) {
+  box-shadow: 0 1px 0 #5e3fe0;
+}
+
+.btn-3d-white {
+  background-color: #ffffff;
+  color: #3c3c3c;
+  border: 2px solid #e5e5e5;
+  box-shadow: 0 4px 0 #e5e5e5;
+}
+.btn-3d-white:hover:not(:disabled) {
+  background-color: #f7f7f7;
+}
+.btn-3d-white:active:not(:disabled) {
+  box-shadow: 0 1px 0 #e5e5e5;
+}
+
+html.dark .btn-3d-white {
+  background-color: #1b2b32;
+  color: #f1f5f9;
+  border-color: #2f4651;
+  box-shadow: 0 4px 0 #0f1a1e;
+}
+html.dark .btn-3d-white:hover:not(:disabled) {
+  background-color: #22363f;
+}
+html.dark .btn-3d-white:active:not(:disabled) {
+  box-shadow: 0 1px 0 #0f1a1e;
+}
+
+.btn-3d:disabled {
+  background-color: #e5e5e5;
+  color: #afafaf;
+  box-shadow: 0 4px 0 #d4d4d4;
+  cursor: not-allowed;
+  transform: none;
+}
+html.dark .btn-3d:disabled {
+  background-color: #283b44;
+  color: #64748b;
+  box-shadow: 0 4px 0 #162329;
+}
+
+/* Flame flicker animation */
+@keyframes flame-flicker {
+  0%, 100% {
+    transform: scale(1) rotate(-2deg);
+  }
+  50% {
+    transform: scale(1.09) rotate(2deg);
+  }
+}
+.animate-flame {
+  animation: flame-flicker 1.6s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+@keyframes float-bounce {
+  0%, 100% {
+    transform: translate(-50%, 0px);
+  }
+  50% {
+    transform: translate(-50%, -6px);
+  }
+}
+.animate-float-bounce {
+  animation: float-bounce 1.8s ease-in-out infinite;
+}
+
+@keyframes ring-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+.animate-ring-pulse {
+  animation: ring-pulse 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes gentle-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+.animate-shake {
+  animation: gentle-shake 0.38s ease-in-out;
+}
+
+@keyframes card-shimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+.card-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
+  animation: card-shimmer 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes mythic-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.mythic-foil {
+  background: linear-gradient(120deg, #ffc800, #ff6b9d, #7b5cff, #1cb0f6, #ffc800);
+  background-size: 300% 300%;
+  animation: mythic-shift 4.2s ease infinite;
+}
+
+@keyframes chest-glow {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 6px 10px rgba(255, 200, 0, 0.32));
+  }
+  50% {
+    transform: translateY(-4px) scale(1.04);
+    filter: drop-shadow(0 10px 18px rgba(255, 200, 0, 0.55));
+  }
+}
+.animate-chest-glow {
+  animation: chest-glow 2.2s ease-in-out infinite;
+}
+
+.pb-safe {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-flame,
+  .animate-float-bounce,
+  .animate-ring-pulse,
+  .animate-shake,
+  .animate-chest-glow,
+  .mythic-foil,
+  .card-shimmer::after {
+    animation: none;
+  }
+  .btn-3d {
+    transition: none;
+  }
+}
