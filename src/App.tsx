@@ -39,6 +39,7 @@ import {
   fetchMyFollows,
   fetchStudyGroups,
   followUser,
+  heartbeatPresence,
   PublicProfile,
   publishPublicProfile,
   subscribeLatestGroupMessage,
@@ -244,7 +245,8 @@ export default function App() {
               } catch {
                 // Keep local state safe if offline
               }
-              void publishPublicProfile(user.uid, finalState).catch(() => {});
+              const mediaSnapshot = loadCustomMedia(user.uid);
+              void publishPublicProfile(user.uid, finalState, undefined, mediaSnapshot).catch(() => {});
             })();
             setState(nextState);
           })
@@ -291,10 +293,15 @@ export default function App() {
         .catch(() => {
           // Keep local copy safe if offline
         });
-      void publishPublicProfile(uid, currentSnapshot, {
-        followerCount: myFollowerIds.length,
-        followingCount: myFollowingIds.length,
-      }).catch(() => {});
+      void publishPublicProfile(
+        uid,
+        currentSnapshot,
+        {
+          followerCount: myFollowerIds.length,
+          followingCount: myFollowingIds.length,
+        },
+        customMedia,
+      ).catch(() => {});
     }, 1500);
     return () => {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
@@ -789,10 +796,43 @@ export default function App() {
     });
   };
 
+  // Conservative online presence heartbeat (every 2 minutes + when returning to tab)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !state.uid) return;
+    const uid = state.uid;
+    void heartbeatPresence(uid);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void heartbeatPresence(uid);
+      }
+    }, 2 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void heartbeatPresence(uid);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authReady, firebaseUser, state.uid]);
+
   const handleUpdateMedia = (patch: Partial<CustomProfileMedia>) => {
     setCustomMedia((prev) => {
       const next = {...prev, ...patch};
       saveCustomMedia(state.uid, next);
+      if (state.uid && firebaseUser) {
+        void publishPublicProfile(
+          state.uid,
+          state,
+          {
+            followerCount: myFollowerIds.length,
+            followingCount: myFollowingIds.length,
+          },
+          next,
+        ).catch(() => {});
+      }
       return next;
     });
   };
@@ -1046,6 +1086,7 @@ export default function App() {
             transition={{duration: 0.22, ease: [0.16, 1, 0.3, 1]}}
           >
             <LessonPlayer
+              uid={state.uid}
               lesson={activeSession.lesson}
               unit={activeSession.unit}
               courseTitle={activeCourse.shortTitle}
@@ -1120,9 +1161,14 @@ export default function App() {
           <AiStudyLab
             uid={state.uid}
             isAdmin={isAdmin}
+            isPlus={subStatus.active}
             customCourses={customCourses}
             customExams={customExams}
             onCoursePublished={loadStudioContent}
+            onGoPlus={() => {
+              setStudyLabOpen(false);
+              navigateToTab('plus');
+            }}
             onJumpToLesson={(courseId, lesson, unit) => {
               setStudyLabOpen(false);
               setState((prev) => ({...prev, activeCourseId: courseId}));

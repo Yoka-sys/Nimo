@@ -17,6 +17,8 @@ import {
 } from 'firebase/firestore';
 import {GameKind} from '../data/games';
 import {AppState, GradeLevel} from '../types';
+import {getBotLastSeenLabel, isBotId, isBotOnline} from '../utils/botAvatars';
+import {isSafeImageDataUrl} from '../utils/security';
 import {getSubscriptionStatus, sanitizeUsername} from '../utils/storage';
 import {db, handleFirestoreError, OperationType} from './firebase';
 
@@ -34,6 +36,39 @@ export interface PublicProfile {
   followingCount?: number;
   streakFrozen?: boolean;
   isPlus?: boolean;
+  photoDataUrl?: string;
+  bannerDataUrl?: string;
+  lastActiveAtMs?: number;
+}
+
+export const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+
+export function isProfileOnline(profile: Pick<PublicProfile, 'uid' | 'lastActiveAtMs'> | null | undefined): boolean {
+  if (!profile?.uid) return false;
+  if (isBotId(profile.uid)) return isBotOnline(profile.uid);
+  const lastMs = typeof profile.lastActiveAtMs === 'number' ? profile.lastActiveAtMs : 0;
+  return lastMs > 0 && Date.now() - lastMs < ONLINE_WINDOW_MS;
+}
+
+export function formatLastSeen(profile: Pick<PublicProfile, 'uid' | 'lastActiveAtMs'> | null | undefined): string {
+  if (!profile?.uid) return 'Offline';
+  if (isBotId(profile.uid)) return getBotLastSeenLabel(profile.uid);
+  const lastMs = typeof profile.lastActiveAtMs === 'number' ? profile.lastActiveAtMs : 0;
+  if (lastMs <= 0) return 'Offline';
+  const diffMs = Date.now() - lastMs;
+  if (diffMs < ONLINE_WINDOW_MS) return 'Online';
+  const mins = Math.max(1, Math.floor(diffMs / 60000));
+  if (mins < 60) return `Active ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Active ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `Active ${days}d ago`;
+}
+
+export function formatUnreadBadge(count: number): string {
+  if (count <= 0) return '';
+  if (count > 3) return '+3';
+  return String(count);
 }
 
 export interface StudyGroup {
@@ -274,6 +309,7 @@ export async function publishPublicProfile(
   uid: string,
   state: AppState,
   counts?: {followerCount?: number; followingCount?: number},
+  media?: {photoDataUrl?: string | null; bannerDataUrl?: string | null},
 ): Promise<void> {
   const path = `publicProfiles/${uid}`;
   try {
@@ -289,6 +325,7 @@ export async function publishPublicProfile(
       completedLessonsCount: Math.max(0, Math.min(50000, state.completedLessonIds.length)),
       streakFrozen: Boolean(state.streakFrozen),
       isPlus: getSubscriptionStatus(state.isPlus, state.plusExpiresAt).active,
+      lastActiveAtMs: Date.now(),
       updatedAt: serverTimestamp(),
     };
     if (typeof counts?.followerCount === 'number') {
@@ -297,9 +334,72 @@ export async function publishPublicProfile(
     if (typeof counts?.followingCount === 'number') {
       payload.followingCount = Math.max(0, counts.followingCount);
     }
-    await setDoc(doc(db, 'publicProfiles', uid), payload);
+    if (media) {
+      if (media.photoDataUrl === null) {
+        payload.photoDataUrl = '';
+      } else if (
+        typeof media.photoDataUrl === 'string' &&
+        media.photoDataUrl.length <= 120000 &&
+        (media.photoDataUrl === '' || isSafeImageDataUrl(media.photoDataUrl))
+      ) {
+        payload.photoDataUrl = media.photoDataUrl;
+      }
+      if (media.bannerDataUrl === null) {
+        payload.bannerDataUrl = '';
+      } else if (
+        typeof media.bannerDataUrl === 'string' &&
+        media.bannerDataUrl.length <= 220000 &&
+        (media.bannerDataUrl === '' || isSafeImageDataUrl(media.bannerDataUrl))
+      ) {
+        payload.bannerDataUrl = media.bannerDataUrl;
+      }
+    }
+    await setDoc(doc(db, 'publicProfiles', uid), payload, {merge: true});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function heartbeatPresence(uid: string): Promise<void> {
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, 'publicProfiles', uid), {
+      lastActiveAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking heartbeat (profile might not be published yet or user offline)
+  }
+}
+
+export async function countUnreadMessagesForConv(
+  convId: string,
+  myUid: string,
+): Promise<number> {
+  if (!convId || !myUid) return 0;
+  try {
+    const receiptSnap = await getDoc(doc(db, `conversations/${convId}/receipts`, myUid));
+    const lastReadMs = receiptSnap.exists()
+      ? Number((receiptSnap.data() as ReadReceipt).lastReadAtMs || 0)
+      : 0;
+    const msgSnap = await getDocs(
+      query(
+        collection(db, `conversations/${convId}/messages`),
+        orderBy('createdAt', 'desc'),
+        limit(4),
+      ),
+    );
+    let unread = 0;
+    for (const d of msgSnap.docs) {
+      const m = d.data() as ChatMessage;
+      if (m.senderId === myUid) break;
+      const ms = getMessageTimeMs(m);
+      if (ms > lastReadMs) unread += 1;
+      else break;
+    }
+    return unread;
+  } catch {
+    return 0;
   }
 }
 

@@ -1,3 +1,6 @@
+import {isBotId} from '../utils/botAvatars';
+import {BotPortrait} from './BotPortrait';
+
 export interface AvatarStyle {
   bg: string;
   fg: string;
@@ -35,58 +38,83 @@ export function getAvatarStyle(seed?: string | null): AvatarStyle {
 }
 
 interface AvatarBadgeProps {
+  uid?: string | null;
   name?: string | null;
   avatarId?: string;
   photoUrl?: string | null;
   size?: number;
   className?: string;
   ringColor?: string;
+  showOnline?: boolean;
+  isOnline?: boolean;
 }
 
 /**
- * Clean photo-or-initials avatar badge. No animal/owl placeholder avatars —
- * displays the student's initials on a cohesive gradient until they upload a photo.
+ * Clean photo-or-initials avatar badge. Seeded classmates (`peer-s*`) get unique
+ * illustrated inline SVG portraits automatically; real users show their uploaded
+ * photo or clean initials on a cohesive gradient.
  */
 export function AvatarBadge({
+  uid,
   name,
   avatarId,
   photoUrl,
   size = 44,
   className = '',
   ringColor,
+  showOnline = false,
+  isOnline = false,
 }: AvatarBadgeProps) {
   const seed = name || avatarId || 'nimo';
   const style = getAvatarStyle(seed);
   const label = (name || '').trim() || 'Student';
   const initials = getInitials(name || (avatarId && avatarId !== 'owl' ? avatarId : 'N'));
   const fontSize = Math.max(11, Math.round(size * (initials.length > 1 ? 0.37 : 0.44)));
+  const useBotPortrait = !photoUrl && isBotId(uid);
+  const dotSize = Math.max(9, Math.round(size * 0.25));
 
   return (
     <div
-      className={`relative rounded-full overflow-hidden shrink-0 select-none flex items-center justify-center border-2 ${className}`}
-      style={{
-        width: size,
-        height: size,
-        background: photoUrl ? undefined : style.bg,
-        borderColor: ringColor || 'rgba(255,255,255,0.85)',
-      }}
-      aria-label={label}
-      title={label}
+      className={`relative shrink-0 select-none ${className}`}
+      style={{width: size, height: size}}
     >
-      {photoUrl ? (
-        <img
-          src={photoUrl}
-          alt={label}
-          draggable={false}
-          className="w-full h-full object-cover"
-        />
-      ) : (
+      <div
+        className="w-full h-full rounded-full overflow-hidden flex items-center justify-center border-2"
+        style={{
+          background: photoUrl || useBotPortrait ? undefined : style.bg,
+          borderColor: ringColor || 'rgba(255,255,255,0.85)',
+        }}
+        aria-label={label}
+        title={label}
+      >
+        {photoUrl ? (
+          <img
+            src={photoUrl}
+            alt={label}
+            draggable={false}
+            className="w-full h-full object-cover"
+          />
+        ) : useBotPortrait ? (
+          <BotPortrait seed={`${uid}_${label}`} size={size} />
+        ) : (
+          <span
+            className="font-display font-bold tracking-tight leading-none text-white"
+            style={{fontSize}}
+          >
+            {initials}
+          </span>
+        )}
+      </div>
+
+      {showOnline && (
         <span
-          className="font-display font-bold tracking-tight leading-none text-white"
-          style={{fontSize}}
-        >
-          {initials}
-        </span>
+          title={isOnline ? 'Online' : 'Offline'}
+          aria-label={isOnline ? 'Online' : 'Offline'}
+          className={`absolute bottom-0 right-0 rounded-full border-2 border-white dark:border-[#1B2B32] ${
+            isOnline ? 'bg-[#22C55E]' : 'bg-[#94A3B8]'
+          }`}
+          style={{width: dotSize, height: dotSize}}
+        />
       )}
     </div>
   );

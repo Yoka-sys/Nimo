@@ -51,6 +51,7 @@ import {
   ReadReceipt,
   StudyGroup,
   addMemberToGroup,
+  countUnreadMessagesForConv,
   createStudyGroup,
   ensureConversation,
   fetchDiscoverableStudents,
@@ -58,8 +59,11 @@ import {
   fetchMyFollows,
   fetchStudyGroups,
   followUser,
+  formatLastSeen,
+  formatUnreadBadge,
   getGradeFromCourseId,
   getMessageTimeMs,
+  isProfileOnline,
   joinGroupById,
   joinPrivateGroupByCode,
   leaveStudyGroup,
@@ -211,6 +215,7 @@ export function SocialView({
   );
   const [dmNotifyOn, setDmNotifyOn] = useState(() => loadDmNotifyEnabled(state.uid));
   const [dmReceipts, setDmReceipts] = useState<Record<string, ReadReceipt>>({});
+  const [unreadByPeer, setUnreadByPeer] = useState<Record<string, number>>({});
   const dmEndRef = useRef<HTMLDivElement | null>(null);
 
   // Groups state
@@ -290,6 +295,43 @@ export function SocialView({
   useEffect(() => {
     loadAll();
   }, [state.uid]);
+
+  // Compute real per-sender unread counts (1, 2, 3, or +3) for DM inbox rows
+  useEffect(() => {
+    if (!state.uid || conversations.length === 0) {
+      setUnreadByPeer({});
+      return;
+    }
+    let cancelled = false;
+    const myUid = state.uid;
+    const incomingConvs = conversations.filter(
+      (c) => c.lastSenderId && c.lastSenderId !== myUid,
+    );
+    if (incomingConvs.length === 0) {
+      setUnreadByPeer({});
+      return;
+    }
+    Promise.all(
+      incomingConvs.map(async (c) => {
+        const peerId = c.participantIds.find((id) => id !== myUid);
+        if (!peerId || (activePeer && activePeer.uid === peerId)) return [peerId || '', 0] as const;
+        const count = await countUnreadMessagesForConv(c.convId, myUid);
+        return [peerId, count] as const;
+      }),
+    )
+      .then((pairs) => {
+        if (cancelled) return;
+        const next: Record<string, number> = {};
+        for (const [peerId, count] of pairs) {
+          if (peerId && count > 0) next[peerId] = count;
+        }
+        setUnreadByPeer(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [state.uid, conversations, activePeer?.uid]);
 
   // Handle deep-link from Public Profile "Message" button
   useEffect(() => {
@@ -1056,7 +1098,19 @@ export function SocialView({
                       onClick={() => openAuthorProfile(post)}
                       className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
                     >
-                      <AvatarBadge name={post.author} avatarId={post.avatarId} size={42} />
+                      <AvatarBadge
+                        uid={post.authorId}
+                        name={post.author}
+                        avatarId={post.avatarId}
+                        photoUrl={post.authorId ? studentsById.get(post.authorId)?.photoDataUrl : undefined}
+                        size={42}
+                        showOnline={Boolean(post.authorId)}
+                        isOnline={
+                          post.authorId
+                            ? isProfileOnline(studentsById.get(post.authorId) ?? {uid: post.authorId})
+                            : false
+                        }
+                      />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
@@ -1228,7 +1282,15 @@ export function SocialView({
                   onClick={() => onOpenPublicProfile?.(activePeer)}
                   className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
                 >
-                  <AvatarBadge name={activePeer.name} avatarId={activePeer.avatarId} size={38} />
+                  <AvatarBadge
+                    uid={activePeer.uid}
+                    name={activePeer.name}
+                    avatarId={activePeer.avatarId}
+                    photoUrl={activePeer.photoDataUrl}
+                    size={38}
+                    showOnline
+                    isOnline={isProfileOnline(activePeer)}
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="font-display font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
@@ -1236,8 +1298,17 @@ export function SocialView({
                       </span>
                       {activePeer.isPlus && <PlusBadge compact />}
                     </div>
-                    <div className="text-[11px] font-semibold text-[#777777] dark:text-slate-400 truncate">
-                      @{activePeer.username} · Grade {activePeer.grade}
+                    <div className="text-[11px] font-semibold truncate flex items-center gap-1">
+                      <span
+                        className={
+                          isProfileOnline(activePeer)
+                            ? 'text-[#16A34A] dark:text-[#4ADE80] font-bold'
+                            : 'text-[#777777] dark:text-slate-400'
+                        }
+                      >
+                        {formatLastSeen(activePeer)}
+                      </span>
+                      <span className="text-[#94A3B8]">· @{activePeer.username}</span>
                     </div>
                   </div>
                 </button>
@@ -1297,13 +1368,13 @@ export function SocialView({
                             {timeStr && <span className="tabular-nums">{timeStr}</span>}
                             {mine && (
                               <span
-                                title={isSeen ? 'Seen' : 'Sent / Delivered'}
+                                title={isSeen ? 'Seen' : 'Sent'}
                                 className="inline-flex items-center"
                               >
                                 {isSeen ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-[#DDF4FF] stroke-[2.6]" />
+                                  <CheckCheck className="w-3.5 h-3.5 text-[#E0F2FE] stroke-[2.7]" />
                                 ) : (
-                                  <CheckCheck className="w-3.5 h-3.5 text-white/60" />
+                                  <Check className="w-3.5 h-3.5 text-white/75 stroke-[2.4]" />
                                 )}
                               </span>
                             )}
@@ -1317,7 +1388,7 @@ export function SocialView({
                                 : 'text-[#94A3B8] dark:text-slate-500'
                             }`}
                           >
-                            {isSeen ? 'Seen' : 'Delivered'}
+                            {isSeen ? 'Seen' : 'Sent'}
                           </span>
                         )}
                       </div>
@@ -1415,7 +1486,15 @@ export function SocialView({
                       onClick={() => onOpenPublicProfile?.(chatSearchResult)}
                       className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
                     >
-                      <AvatarBadge name={chatSearchResult.name} avatarId={chatSearchResult.avatarId} size={40} />
+                      <AvatarBadge
+                        uid={chatSearchResult.uid}
+                        name={chatSearchResult.name}
+                        avatarId={chatSearchResult.avatarId}
+                        photoUrl={chatSearchResult.photoDataUrl}
+                        size={40}
+                        showOnline
+                        isOnline={isProfileOnline(chatSearchResult)}
+                      />
                       <div className="min-w-0">
                         <div className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
                           {chatSearchResult.name}
@@ -1438,72 +1517,128 @@ export function SocialView({
 
               <div className="rounded-3xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] overflow-hidden divide-y divide-[#E5E5E5] dark:divide-[#24363F]">
                 {chatListPeers.length > 0 &&
-                  chatListPeers.map(({peer, lastMessage}) => (
-                    <div
-                      key={peer.uid}
-                      className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#FAFAFA] dark:hover:bg-[#24363F] transition-colors text-left"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onOpenPublicProfile?.(peer)}
-                        className="shrink-0 cursor-pointer"
-                        aria-label={`View ${peer.name}'s profile`}
-                        title={`View ${peer.name}'s profile`}
+                  chatListPeers.map(({peer, lastMessage}) => {
+                    const unreadCount = unreadByPeer[peer.uid] ?? 0;
+                    const unreadLabel = formatUnreadBadge(unreadCount);
+                    const peerOnline = isProfileOnline(peer);
+                    return (
+                      <div
+                        key={peer.uid}
+                        className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#FAFAFA] dark:hover:bg-[#24363F] transition-colors text-left"
                       >
-                        <AvatarBadge name={peer.name} avatarId={peer.avatarId} size={46} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDmWith(peer)}
-                        className="flex-1 min-w-0 text-left cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <span className="font-display font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
-                              {peer.name}
+                        <button
+                          type="button"
+                          onClick={() => onOpenPublicProfile?.(peer)}
+                          className="shrink-0 cursor-pointer"
+                          aria-label={`View ${peer.name}'s profile`}
+                          title={`View ${peer.name}'s profile`}
+                        >
+                          <AvatarBadge
+                            uid={peer.uid}
+                            name={peer.name}
+                            avatarId={peer.avatarId}
+                            photoUrl={peer.photoDataUrl}
+                            size={46}
+                            showOnline
+                            isOnline={peerOnline}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUnreadByPeer((prev) => {
+                              if (!prev[peer.uid]) return prev;
+                              const next = {...prev};
+                              delete next[peer.uid];
+                              return next;
+                            });
+                            openDmWith(peer);
+                          }}
+                          className="flex-1 min-w-0 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="font-display font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
+                                {peer.name}
+                              </span>
+                              {peer.isPlus && <PlusBadge compact />}
                             </span>
-                            {peer.isPlus && <PlusBadge compact />}
-                          </span>
-                          <span className="text-[11px] font-semibold text-[#1899D6] shrink-0">
-                            @{peer.username}
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold text-[#777777] dark:text-slate-400 truncate mt-0.5">
-                          {lastMessage || 'Tap to start a conversation'}
-                        </p>
-                      </button>
-                    </div>
-                  ))}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {unreadLabel ? (
+                                <span
+                                  aria-label={`${unreadCount} unread messages from ${peer.name}`}
+                                  className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FF4B4B] text-white text-[11px] font-extrabold inline-flex items-center justify-center tabular-nums"
+                                >
+                                  {unreadLabel}
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-[10px] font-bold ${
+                                    peerOnline ? 'text-[#16A34A] dark:text-[#4ADE80]' : 'text-[#94A3B8]'
+                                  }`}
+                                >
+                                  {peerOnline ? 'Online' : 'Offline'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p
+                            className={`text-xs truncate mt-0.5 ${
+                              unreadLabel
+                                ? 'font-bold text-[#1F2937] dark:text-white'
+                                : 'font-semibold text-[#777777] dark:text-slate-400'
+                            }`}
+                          >
+                            {lastMessage || 'Tap to start a conversation'}
+                          </p>
+                        </button>
+                      </div>
+                    );
+                  })}
 
                 <div className="p-4 bg-[#FAFAFA] dark:bg-[#131F24]/60">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#777777] dark:text-slate-400 mb-2.5">
-                    Active Ethiopian Scholars ({students.filter((s) => s.uid !== state.uid).length})
+                    Ethiopian Scholars ·{' '}
+                    <span className="text-[#16A34A] dark:text-[#4ADE80]">
+                      {students.filter((s) => s.uid !== state.uid && isProfileOnline(s)).length} online
+                    </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
                     {students
                       .filter((s) => s.uid !== state.uid)
                       .slice(0, 50)
-                      .map((peer) => (
-                        <button
-                          key={peer.uid}
-                          type="button"
-                          onClick={() => openDmWith(peer)}
-                          className="p-2.5 rounded-2xl bg-white dark:bg-[#1B2B32] border border-[#E5E5E5] dark:border-[#2F4651] hover:border-[#1CB0F6] flex items-center gap-2.5 text-left cursor-pointer transition-colors"
-                        >
-                          <AvatarBadge name={peer.name} avatarId={peer.avatarId} size={36} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1 min-w-0">
-                              <span className="font-bold text-xs text-[#3C3C3C] dark:text-white truncate">
-                                {peer.name}
-                              </span>
-                              {peer.isPlus && <PlusBadge compact />}
+                      .map((peer) => {
+                        const peerOnline = isProfileOnline(peer);
+                        return (
+                          <button
+                            key={peer.uid}
+                            type="button"
+                            onClick={() => openDmWith(peer)}
+                            className="p-2.5 rounded-2xl bg-white dark:bg-[#1B2B32] border border-[#E5E5E5] dark:border-[#2F4651] hover:border-[#1CB0F6] flex items-center gap-2.5 text-left cursor-pointer transition-colors"
+                          >
+                            <AvatarBadge
+                              uid={peer.uid}
+                              name={peer.name}
+                              avatarId={peer.avatarId}
+                              photoUrl={peer.photoDataUrl}
+                              size={36}
+                              showOnline
+                              isOnline={peerOnline}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span className="font-bold text-xs text-[#3C3C3C] dark:text-white truncate">
+                                  {peer.name}
+                                </span>
+                                {peer.isPlus && <PlusBadge compact />}
+                              </div>
+                              <div className="text-[10px] font-semibold text-[#777777] dark:text-slate-400 truncate">
+                                {peerOnline ? 'Online' : 'Offline'} · @{peer.username} · G{peer.grade}
+                              </div>
                             </div>
-                            <div className="text-[10px] font-semibold text-[#777777] dark:text-slate-400 truncate">
-                              @{peer.username} · G{peer.grade} · {peer.xp} XP
-                            </div>
-                          </div>
-                        </button>
-                      ))}
+                          </button>
+                        );
+                      })}
                   </div>
                 </div>
               </div>
@@ -2071,7 +2206,13 @@ export function SocialView({
                           className="shrink-0 cursor-pointer"
                           aria-label={`View ${c.authorName}'s profile`}
                         >
-                          <AvatarBadge name={c.authorName} avatarId={c.authorAvatarId} size={32} />
+                          <AvatarBadge
+                            uid={c.authorId}
+                            name={c.authorName}
+                            avatarId={c.authorAvatarId}
+                            photoUrl={studentsById.get(c.authorId)?.photoDataUrl}
+                            size={32}
+                          />
                         </button>
                         <div className="flex-1 min-w-0 bg-[#F7F7F7] dark:bg-[#131F24] rounded-2xl px-3 py-2">
                           <div className="flex items-center justify-between gap-2">
@@ -2326,7 +2467,15 @@ export function SocialView({
                           className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-[#FAFAFA] dark:bg-[#131F24]"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <AvatarBadge name={fp.name} avatarId={fp.avatarId} size={38} />
+                            <AvatarBadge
+                              uid={fp.uid}
+                              name={fp.name}
+                              avatarId={fp.avatarId}
+                              photoUrl={fp.photoDataUrl}
+                              size={38}
+                              showOnline
+                              isOnline={isProfileOnline(fp)}
+                            />
                             <div className="min-w-0">
                               <div className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
                                 {fp.name}

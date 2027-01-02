@@ -15,7 +15,10 @@ import {
 import {
   PublicProfile,
   fetchUserFollowLists,
+  formatLastSeen,
+  isProfileOnline,
 } from '../lib/socialSync';
+import {getBotBannerStyle, isBotId} from '../utils/botAvatars';
 import {AvatarBadge} from './AvatarBadge';
 import {PlusBadge} from './PlusBadge';
 
@@ -110,25 +113,58 @@ export function PublicProfileModal({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md bg-white dark:bg-[#1B2B32] rounded-t-3xl sm:rounded-3xl overflow-hidden max-h-[88vh] flex flex-col"
           >
-            {/* Header Gradient Banner */}
-            <div className="relative h-24 bg-gradient-to-r from-[#1CB0F6] via-[#3B82F6] to-[#7B5CFF] px-4 pt-3 flex justify-end">
+            {/* Profile Banner (real uploaded banner or unique bot banner) */}
+            <div
+              className="relative h-28 bg-gradient-to-r from-[#1CB0F6] via-[#3B82F6] to-[#7B5CFF] px-4 pt-3 flex justify-between items-start overflow-hidden"
+              style={
+                !profile.bannerDataUrl && isBotId(profile.uid)
+                  ? {background: getBotBannerStyle(profile.uid).background}
+                  : undefined
+              }
+            >
+              {profile.bannerDataUrl && (
+                <img
+                  src={profile.bannerDataUrl}
+                  alt={`${profile.name}'s banner`}
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/15 pointer-events-none" />
+              <span
+                className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full text-[11px] font-bold backdrop-blur-xs ${
+                  isProfileOnline(profile)
+                    ? 'bg-[#14532D]/75 text-[#86EFAC]'
+                    : 'bg-black/45 text-white/90'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isProfileOnline(profile) ? 'bg-[#22C55E]' : 'bg-[#CBD5E1]'
+                  }`}
+                />
+                <span>{formatLastSeen(profile)}</span>
+              </span>
               <button
                 type="button"
                 onClick={onClose}
-                className="w-9 h-9 rounded-full bg-black/25 hover:bg-black/35 text-white flex items-center justify-center cursor-pointer"
+                className="relative z-10 w-9 h-9 rounded-full bg-black/35 hover:bg-black/50 text-white flex items-center justify-center cursor-pointer"
                 aria-label="Close profile"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="px-6 pb-6 -mt-12 overflow-y-auto">
+            <div className="px-6 pb-6 -mt-12 overflow-y-auto relative z-10">
               <div className="flex flex-col items-center text-center">
                 <AvatarBadge
+                  uid={profile.uid}
                   name={profile.name}
                   avatarId={profile.avatarId}
+                  photoUrl={profile.photoDataUrl}
                   size={88}
                   ringColor="#FFFFFF"
+                  showOnline
+                  isOnline={isProfileOnline(profile)}
                   className="shadow-lg"
                 />
                 <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
@@ -310,7 +346,15 @@ export function PublicProfileModal({
                           onClick={() => onSelectProfile(u)}
                           className="flex items-center gap-3 p-2.5 rounded-2xl hover:bg-[#F7F7F7] dark:hover:bg-[#24363F] transition-colors text-left cursor-pointer"
                         >
-                          <AvatarBadge name={u.name} avatarId={u.avatarId} size={38} />
+                          <AvatarBadge
+                            uid={u.uid}
+                            name={u.name}
+                            avatarId={u.avatarId}
+                            photoUrl={u.photoDataUrl}
+                            size={38}
+                            showOnline
+                            isOnline={isProfileOnline(u)}
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">

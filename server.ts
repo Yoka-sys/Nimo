@@ -147,7 +147,7 @@ app.post('/api/ai/chat', async (req, res) => {
     const systemInstruction =
       typeof body.systemInstruction === 'string' && body.systemInstruction.trim()
         ? body.systemInstruction.trim().slice(0, 1200)
-        : 'You are Pip, a warm, encouraging study tutor for Ethiopian Grade 9-12 students following the New Curriculum. Give concise, crystal-clear explanations with step-by-step formulas and exam tips.';
+        : 'You are Nimo AI, a smart, clear, encouraging tutor for Ethiopian Grade 9–12 students. Explain ideas in plain language using short paragraphs or crisp bullet points, include one concrete example or formula when helpful, and never skip important facts.';
 
     const ai = getAiClient();
 

@@ -19,10 +19,13 @@ import {
 import {getBilingualHintsForText} from '../data/bilingualHints';
 import {CurriculumUnit, Lesson, LessonStep, MatchPairsStep} from '../types';
 import {fireStreakConfettiExplosion, playFeedbackSound} from '../utils/sounds';
+import {AiOrbIcon} from './AiOrbIcon';
+import {LessonAiDrawer} from './LessonAiDrawer';
 import {PipMascot} from './PipMascot';
 import {matchAnimationForStep, TopicAnimationCard} from './TopicAnimationCard';
 
 interface LessonPlayerProps {
+  uid?: string | null;
   lesson: Lesson;
   unit: CurriculumUnit;
   courseTitle: string;
@@ -71,6 +74,7 @@ function shuffleArray<T>(arr: T[]): T[] {
 }
 
 export function LessonPlayer({
+  uid = null,
   lesson,
   unit,
   courseTitle,
@@ -114,6 +118,7 @@ export function LessonPlayer({
   const [showAmharicHints, setShowAmharicHints] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
   const [showTip, setShowTip] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
 
   const currentStep = queue[stepIndex];
 
@@ -451,6 +456,17 @@ export function LessonPlayer({
 
         <button
           type="button"
+          onClick={() => setAiDrawerOpen(true)}
+          className="h-9 pl-1.5 pr-2.5 rounded-full bg-gradient-to-r from-[#EEF9FF] to-[#F5F3FF] dark:from-[#152E3A] dark:to-[#241E3E] border border-[#BAE6FD] dark:border-[#6366F1]/50 text-xs font-extrabold text-[#1899D6] dark:text-[#7DD3FC] inline-flex items-center gap-1 cursor-pointer shrink-0 hover:brightness-95 transition"
+          title="Ask Nimo AI to explain this card"
+          aria-label="Ask AI to explain this card"
+        >
+          <AiOrbIcon size={24} />
+          <span className="hidden xs:inline">Ask AI</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShowAmharicHints((v) => !v)}
           className={`h-9 px-2.5 rounded-xl border-2 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
             showAmharicHints
@@ -530,11 +546,21 @@ export function LessonPlayer({
                             {meta ? meta.label : currentStep.kicker}
                           </span>
                         </div>
-                        {currentStep.textbookPage && (
-                          <span className="text-[11px] font-semibold text-[#9CA3AF] dark:text-slate-400 shrink-0 tabular-nums">
-                            {currentStep.textbookPage}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {currentStep.textbookPage && (
+                            <span className="text-[11px] font-semibold text-[#9CA3AF] dark:text-slate-400 tabular-nums">
+                              {currentStep.textbookPage}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setAiDrawerOpen(true)}
+                            className="inline-flex items-center gap-1.5 pl-1 pr-2.5 h-7 rounded-full bg-[#F5F3FF] dark:bg-[#241E3E] hover:bg-[#EDE9FE] dark:hover:bg-[#2E2650] text-[11px] font-bold text-[#5E3FE0] dark:text-[#C4B5FD] cursor-pointer transition-colors"
+                          >
+                            <AiOrbIcon size={20} />
+                            <span>Explain</span>
+                          </button>
+                        </div>
                       </div>
 
                       {/* Focused title + clear explanation */}
@@ -1106,6 +1132,20 @@ export function LessonPlayer({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Contextual AI Tutor Drawer right on every lesson card */}
+      <LessonAiDrawer
+        open={aiDrawerOpen}
+        uid={uid}
+        isPlus={isPlus}
+        courseTitle={courseTitle}
+        courseSubject={courseSubject}
+        unit={unit}
+        lesson={lesson}
+        step={currentStep}
+        onGoPlus={onGoPlus}
+        onClose={() => setAiDrawerOpen(false)}
+      />
     </div>
   );
 }

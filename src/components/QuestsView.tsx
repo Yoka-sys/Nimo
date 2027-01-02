@@ -261,6 +261,7 @@ export function QuestsView({
                       )}
                       <div className="relative">
                         <AvatarBadge
+                          uid={entry.uid}
                           name={entry.name}
                           avatarId={entry.avatarId}
                           size={isFirst ? 66 : 54}
@@ -340,7 +341,7 @@ export function QuestsView({
                       onClick={() => onOpenPublicProfile?.(entry.uid)}
                       className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
                     >
-                      <AvatarBadge name={entry.name} avatarId={entry.avatarId} size={42} />
+                      <AvatarBadge uid={entry.uid} name={entry.name} avatarId={entry.avatarId} size={42} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">

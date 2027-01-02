@@ -30,6 +30,7 @@ import {
 } from '../types';
 import {mergeCoursesById} from '../utils/merge';
 import {getSubscriptionStatus} from '../utils/storage';
+import {AiOrbIcon} from './AiOrbIcon';
 import {PipMascot} from './PipMascot';
 import {TOPIC_ANIMATIONS, TopicAnimationCard} from './TopicAnimationCard';
 
@@ -828,7 +829,7 @@ export function RoadmapView({
         </aside>
       </div>
 
-      {/* Floating Compact Study Lab Button */}
+      {/* Floating Compact Study Lab Button with Alive AI Icon */}
       {onOpenStudyLab && (
         <motion.button
           type="button"
@@ -838,13 +839,13 @@ export function RoadmapView({
           whileHover={{scale: 1.08}}
           whileTap={{scale: 0.94}}
           transition={{type: 'spring', stiffness: 320, damping: 20}}
-          aria-label="Open Study Lab"
-          title="Study Lab"
-          className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-30 group h-13 w-13 sm:hover:w-auto sm:hover:px-4 rounded-full bg-[#7B5CFF] hover:bg-[#6A48F5] border-2 border-[#5E3FE0] shadow-[0_5px_0_#4E31C8,0_10px_24px_rgba(123,92,255,0.42)] text-white flex items-center justify-center gap-2 cursor-pointer transition-all"
+          aria-label="Open Nimo AI Study Lab"
+          title="Nimo AI Study Lab"
+          className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-30 group h-14 w-14 sm:hover:w-auto sm:hover:px-4 rounded-full bg-white dark:bg-[#1B2B32] border-2 border-[#C4B5FD] dark:border-[#6366F1]/70 shadow-[0_5px_0_#A78BFA,0_12px_28px_rgba(99,102,241,0.34)] dark:shadow-[0_5px_0_#312E81,0_12px_28px_rgba(99,102,241,0.35)] text-[#4F46E5] dark:text-[#C4B5FD] flex items-center justify-center gap-2 cursor-pointer transition-all"
         >
-          <Sparkles className="w-6 h-6 shrink-0" />
+          <AiOrbIcon size={40} />
           <span className="hidden sm:group-hover:inline font-display font-bold text-sm whitespace-nowrap pr-0.5">
-            Study Lab
+            Ask Nimo AI
           </span>
         </motion.button>
       )}

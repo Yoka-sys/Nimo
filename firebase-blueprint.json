@@ -62,6 +62,9 @@
         "xp": {"type": "number"},
         "streak": {"type": "number"},
         "isPlus": {"type": "boolean"},
+        "photoDataUrl": {"type": "string", "maxLength": 120000},
+        "bannerDataUrl": {"type": "string", "maxLength": 220000},
+        "lastActiveAtMs": {"type": "number"},
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["uid", "name", "username", "school", "avatarId", "grade", "xp", "streak", "updatedAt"]

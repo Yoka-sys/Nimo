@@ -250,7 +250,10 @@ export function ProfileView({
       return;
     }
     try {
-      const dataUrl = await compressImageFile(file, 320, 320, 0.84);
+      let dataUrl = await compressImageFile(file, 240, 240, 0.78);
+      if (dataUrl.length > 115000) {
+        dataUrl = await compressImageFile(file, 160, 160, 0.68);
+      }
       onUpdateMedia({photoDataUrl: dataUrl});
     } catch {
       setUploadError('Could not load that image. Try a smaller photo.');
@@ -267,7 +270,10 @@ export function ProfileView({
       return;
     }
     try {
-      const dataUrl = await compressImageFile(file, 1080, 400, 0.8);
+      let dataUrl = await compressImageFile(file, 800, 300, 0.72);
+      if (dataUrl.length > 210000) {
+        dataUrl = await compressImageFile(file, 640, 240, 0.62);
+      }
       onUpdateMedia({bannerDataUrl: dataUrl});
     } catch {
       setUploadError('Could not load that banner image. Try another photo.');
@@ -1107,7 +1113,13 @@ export function ProfileView({
                       }}
                       className="w-full flex items-center gap-3 p-2.5 rounded-2xl hover:bg-[#F7F7F7] dark:hover:bg-[#24363F] transition-colors text-left cursor-pointer"
                     >
-                      <AvatarBadge name={u.name} avatarId={u.avatarId} size={42} />
+                      <AvatarBadge
+                        uid={u.uid}
+                        name={u.name}
+                        avatarId={u.avatarId}
+                        photoUrl={u.photoDataUrl}
+                        size={42}
+                      />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="font-bold text-sm text-[#3C3C3C] dark:text-white truncate">

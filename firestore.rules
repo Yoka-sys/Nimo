@@ -109,7 +109,8 @@ service cloud.firestore {
       let requiredKeys = ['uid', 'name', 'username', 'school', 'avatarId', 'grade', 'xp', 'streak', 'updatedAt'];
       let allowedKeys = [
         'uid', 'name', 'username', 'school', 'avatarId', 'grade', 'xp', 'streak', 'updatedAt',
-        'completedLessonsCount', 'followerCount', 'followingCount', 'streakFrozen', 'isPlus'
+        'completedLessonsCount', 'followerCount', 'followingCount', 'streakFrozen', 'isPlus',
+        'photoDataUrl', 'bannerDataUrl', 'lastActiveAtMs'
       ];
       return data.keys().hasAll(requiredKeys) && data.keys().hasOnly(allowedKeys) &&
         data.uid is string && data.uid == expectedUid && isValidId(data.uid) &&
@@ -127,6 +128,9 @@ service cloud.firestore {
         (!('followingCount' in data) || (data.followingCount is number && data.followingCount >= 0 && data.followingCount <= 1000000)) &&
         (!('streakFrozen' in data) || data.streakFrozen is bool) &&
         (!('isPlus' in data) || data.isPlus is bool) &&
+        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 120000 && isSafeImageDataUrl(data.photoDataUrl))) &&
+        (!('bannerDataUrl' in data) || (data.bannerDataUrl is string && data.bannerDataUrl.size() <= 220000 && isSafeImageDataUrl(data.bannerDataUrl))) &&
+        (!('lastActiveAtMs' in data) || (data.lastActiveAtMs is number && data.lastActiveAtMs >= 0)) &&
         data.updatedAt is timestamp;
     }
 
@@ -465,11 +469,20 @@ service cloud.firestore {
 
     match /publicProfiles/{userId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isVerified() &&
+      allow create: if isVerified() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidPublicProfile(incoming(), userId) &&
         incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().updatedAt == request.time && (
+          isValidPublicProfile(incoming(), userId) || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveAtMs', 'updatedAt']) &&
+            incoming().lastActiveAtMs is number && incoming().lastActiveAtMs >= 0
+          )
+        );
       allow delete: if false;
     }
 

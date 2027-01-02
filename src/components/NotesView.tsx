@@ -774,146 +774,111 @@ export function NotesView({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-16">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-20">
+      {/* Calm, simple header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2F7D00] dark:text-[#89E219] mb-1">
-            <BookOpenText className="w-4 h-4" />
-            <span>Study Files & Folders</span>
-            {subStatus.active ? (
-              <PlusBadge compact />
-            ) : (
-              <span className="ml-1 inline-flex items-center gap-1 text-[10px] font-extrabold text-[#5E3FE0] dark:text-[#C5B7FF]">
-                <Crown className="w-3 h-3" /> Plus Mode
-              </span>
-            )}
-          </div>
-          <h1 className="font-display font-bold text-3xl text-[#3C3C3C] dark:text-white">
-            Textbook & Personal Notes
+          <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#1F2937] dark:text-white tracking-tight">
+            Notes
           </h1>
-          <p className="text-sm font-semibold text-[#777777] dark:text-slate-400 mt-0.5">
-            Open any folder to browse unit files. Every textbook Unit Summary is public & free — key rules, examples & tricks included.
+          <p className="text-sm font-medium text-[#6B7280] dark:text-slate-400 mt-0.5">
+            Textbook summaries, classmate notes, and your own files.
           </p>
         </div>
 
-        {/* Search */}
-        <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-4 h-4 text-[#777777] dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search folders, files, formulas..."
-            className="w-full h-11 pl-10 pr-4 rounded-2xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] text-sm font-semibold text-[#3C3C3C] dark:text-white focus:outline-none focus:border-[#1CB0F6]"
-          />
+        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search notes..."
+              className="w-full h-10 pl-9 pr-3.5 rounded-xl border border-[#E5E7EB] dark:border-[#2B4049] bg-white dark:bg-[#1B2B32] text-sm font-medium text-[#1F2937] dark:text-white focus:outline-none focus:border-[#1CB0F6]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => handleOpenCreateNote(visibilityTab)}
+            className="btn-3d btn-3d-blue h-10 px-4 rounded-xl font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Note</span>
+          </button>
         </div>
       </div>
 
-      {/* Plus Mode Banner for Free Learners */}
-      {!subStatus.active && (
-        <div className="mb-5 rounded-2xl border-2 border-[#B6A4FF] dark:border-[#7B5CFF]/50 bg-[#EFEAFF] dark:bg-[#7B5CFF]/15 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold text-[#3C3C3C] dark:text-slate-100">
-            <Crown className="w-5 h-5 text-[#7B5CFF] shrink-0" />
-            <span>
-              <strong>All Unit Summary textbook notes</strong> &{' '}
-              <strong>{FREE_PRIVATE_NOTE_LIMIT} private notes</strong> are public and free! Upgrade to Nimo Plus for unlimited private files & extra classmate notes.
-            </span>
-          </div>
-          {onGoPlus && (
-            <button
-              type="button"
-              onClick={onGoPlus}
-              className="btn-3d btn-3d-purple px-4 h-9 rounded-xl font-display font-bold text-xs cursor-pointer whitespace-nowrap self-start sm:self-center shrink-0"
-            >
-              Unlock Plus
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Primary Public vs. Private Switcher */}
-      <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-[#F7F7F7] dark:bg-[#1B2B32] mb-5">
+      {/* Simple Public vs. Private Switcher */}
+      <div className="inline-flex p-1 rounded-xl bg-[#F3F4F6] dark:bg-[#1B2B32] mb-6 w-full sm:w-auto">
         <button
           type="button"
           onClick={() => setVisibilityTab('public')}
-          className={`h-11 rounded-xl font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+          className={`flex-1 sm:flex-initial px-5 h-9 rounded-lg font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
             visibilityTab === 'public'
-              ? 'bg-white dark:bg-[#24363F] text-[#1899D6] dark:text-[#38BDF8] shadow-sm'
-              : 'text-[#777777] dark:text-slate-400'
+              ? 'bg-white dark:bg-[#24363F] text-[#1899D6] dark:text-[#38BDF8] shadow-xs'
+              : 'text-[#6B7280] dark:text-slate-400'
           }`}
         >
-          <Globe className="w-4 h-4" />
-          <span>Public Notes</span>
+          <Globe className="w-3.5 h-3.5" />
+          <span>Public</span>
         </button>
         <button
           type="button"
           onClick={() => setVisibilityTab('private')}
-          className={`h-11 rounded-xl font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+          className={`flex-1 sm:flex-initial px-5 h-9 rounded-lg font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
             visibilityTab === 'private'
-              ? 'bg-white dark:bg-[#24363F] text-[#2F7D00] dark:text-[#89E219] shadow-sm'
-              : 'text-[#777777] dark:text-slate-400'
+              ? 'bg-white dark:bg-[#24363F] text-[#2F7D00] dark:text-[#89E219] shadow-xs'
+              : 'text-[#6B7280] dark:text-slate-400'
           }`}
         >
-          <Lock className="w-4 h-4" />
-          <span>Private Notes ({privateNotes.length})</span>
+          <Lock className="w-3.5 h-3.5" />
+          <span>Private · {privateNotes.length}</span>
         </button>
       </div>
 
-      {/* ==================== PUBLIC NOTES (FOLDERS -> FILES) ==================== */}
+      {/* ==================== PUBLIC NOTES (CLEAN FOLDERS -> FILES) ==================== */}
       {visibilityTab === 'public' && (
         <div>
-          {/* Grade Selector (only when multiple grades exist) */}
+          {/* Grade Filter (only when multiple grades exist) */}
           {!openPublicFolder && availableGrades.length > 1 && (
-            <div className="flex items-center gap-1 p-1 bg-[#F7F7F7] dark:bg-[#1B2B32] rounded-2xl mb-5">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 mb-5 no-scrollbar">
               {availableGrades.map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => setGradeFilter(g)}
-                  className={`flex-1 py-2.5 rounded-xl font-display font-bold text-xs sm:text-sm cursor-pointer transition-colors ${
+                  className={`px-4 h-8 rounded-full text-xs font-bold cursor-pointer transition-colors shrink-0 ${
                     activeGradeFilter === g
-                      ? 'bg-white dark:bg-[#24363F] text-[#1899D6] dark:text-[#38BDF8] shadow-sm'
-                      : 'text-[#777777] dark:text-slate-400 hover:text-[#3C3C3C] dark:hover:text-white'
+                      ? 'bg-[#1CB0F6] text-white'
+                      : 'bg-[#F3F4F6] dark:bg-[#1B2B32] text-[#6B7280] dark:text-slate-300 hover:text-[#1F2937]'
                   }`}
                 >
                   Grade {g}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => handleOpenCreateNote('public')}
-                className="ml-auto btn-3d btn-3d-blue px-3.5 h-9 rounded-xl font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Upload Public Note</span>
-              </button>
             </div>
           )}
 
           {openPublicFolder ? (
-            /* Open Folder View -> List of Clickable Note Files */
+            /* Open Folder View -> Airy clean list */
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#F1F5F9] dark:border-[#24363F]">
                 <button
                   type="button"
                   onClick={() => setOpenPublicFolderId(null)}
-                  className="inline-flex items-center gap-2 px-3.5 h-10 rounded-xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] font-display font-bold text-xs text-[#3C3C3C] dark:text-white hover:bg-[#F7F7F7] dark:hover:bg-[#24363F] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-sm font-bold text-[#1899D6] dark:text-[#5FD0FF] hover:underline cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>All Folders</span>
                 </button>
-                <div className="text-right">
-                  <div className="font-display font-bold text-lg text-[#3C3C3C] dark:text-white">
+                <div className="text-right min-w-0">
+                  <div className="font-display font-bold text-base sm:text-lg text-[#1F2937] dark:text-white truncate">
                     {openPublicFolder.title}
-                  </div>
-                  <div className="text-xs font-semibold text-[#777777] dark:text-slate-400">
-                    {openPublicFolder.subtitle}
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div className="divide-y divide-[#F1F5F9] dark:divide-[#24363F] rounded-2xl border border-[#E5E7EB] dark:border-[#2B4049] bg-white dark:bg-[#1B2B32] overflow-hidden">
                 {openPublicFolder.files.map((file) => {
                   const unlocked = file.isFree || subStatus.active;
                   return (
@@ -921,131 +886,94 @@ export function NotesView({
                       key={file.id}
                       type="button"
                       onClick={() => handleOpenPublicFile(file)}
-                      className={`text-left rounded-3xl border-2 p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
-                        unlocked
-                          ? 'border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] hover:border-[#1CB0F6] hover:shadow-sm'
-                          : 'border-[#E5E5E5] dark:border-[#2F4651] bg-[#FAFAFA] dark:bg-[#152228] opacity-90 hover:border-[#7B5CFF]'
-                      }`}
+                      className="w-full px-4 sm:px-5 py-4 flex items-center gap-3.5 text-left hover:bg-[#F9FAFB] dark:hover:bg-[#22343D] transition-colors cursor-pointer"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div
-                            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                              unlocked
-                                ? 'bg-[#DDF4FF] dark:bg-[#1CB0F6]/20 text-[#1899D6] dark:text-[#5FD0FF]'
-                                : 'bg-[#EFEAFF] dark:bg-[#7B5CFF]/20 text-[#7B5CFF]'
-                            }`}
-                          >
-                            {unlocked ? (
-                              <FileText className="w-5 h-5" />
-                            ) : (
-                              <Lock className="w-5 h-5" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-display font-bold text-base text-[#3C3C3C] dark:text-white leading-snug">
-                              {file.fileName}
-                            </div>
-                            <p className="text-xs font-semibold text-[#777777] dark:text-slate-400 mt-1 line-clamp-2">
-                              {file.kind === 'textbook'
-                                ? file.subtitle
-                                : file.kind === 'uploaded'
-                                  ? `${file.doc.authorName} (@${file.doc.authorUsername}) · ${file.doc.subject}`
-                                  : `${file.peerNote.authorName} (${file.peerNote.authorHandle}) · Grade ${file.peerNote.grade}`}
-                            </p>
-                          </div>
-                        </div>
-
-                        {file.isFree ? (
-                          <span className="px-2 py-0.5 rounded-md bg-[#EFFFE2] dark:bg-[#1A3312] text-[#2F7D00] dark:text-[#89E219] text-[10px] font-extrabold uppercase shrink-0">
-                            Free
-                          </span>
-                        ) : !subStatus.active ? (
-                          <PlusBadge compact />
-                        ) : null}
-                      </div>
-
-                      <div className="pt-2.5 border-t border-[#F0F0F0] dark:border-[#24363F] flex items-center justify-between text-[11px] font-bold text-[#777777] dark:text-slate-400">
-                        {file.kind === 'textbook' ? (
-                          <span>
-                            {file.counts.important} Important · {file.counts.example} Examples ·{' '}
-                            {file.counts.trick} Tricks
-                          </span>
-                        ) : file.kind === 'uploaded' ? (
-                          <span>
-                            {file.doc.imageDataUrl ? 'Photo · ' : ''}
-                            {file.doc.attachmentName ? 'File · ' : ''}
-                            {new Date(file.doc.updatedAtMs).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                            })}
-                          </span>
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          unlocked
+                            ? 'bg-[#EEF9FF] dark:bg-[#1CB0F6]/15 text-[#1899D6] dark:text-[#5FD0FF]'
+                            : 'bg-[#F3F0FF] dark:bg-[#7B5CFF]/15 text-[#7B5CFF]'
+                        }`}
+                      >
+                        {unlocked ? (
+                          <FileText className="w-5 h-5" />
                         ) : (
-                          <span>{file.peerNote.updatedLabel}</span>
+                          <Lock className="w-4 h-4" />
                         )}
-                        <span className={unlocked ? 'text-[#1899D6]' : 'text-[#7B5CFF]'}>
-                          {unlocked ? 'Open file →' : 'Unlock →'}
-                        </span>
                       </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display font-bold text-sm sm:text-base text-[#1F2937] dark:text-white truncate">
+                          {file.fileName}
+                        </div>
+                        <div className="text-xs font-medium text-[#6B7280] dark:text-slate-400 truncate mt-0.5">
+                          {file.kind === 'textbook'
+                            ? `${file.counts.important} key points · ${file.counts.example} examples`
+                            : file.kind === 'uploaded'
+                              ? `${file.doc.authorName} · ${file.doc.subject}`
+                              : `${file.peerNote.authorName} · Grade ${file.peerNote.grade}`}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-xs font-bold shrink-0 ${
+                          unlocked ? 'text-[#1899D6]' : 'text-[#7B5CFF]'
+                        }`}
+                      >
+                        {unlocked ? 'Open' : 'Plus'}
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </div>
           ) : (
-            /* Public Subject Folders Grid */
+            /* Public Subject Folders — Spacious & Easy to Scan */
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {visiblePublicFolders.map((folder) => {
-                const freeFilesCount = folder.files.filter((f) => f.isFree).length;
                 const isCommunity = folder.kind === 'community';
                 return (
                   <button
                     key={folder.id}
                     type="button"
                     onClick={() => setOpenPublicFolderId(folder.id)}
-                    className={`text-left rounded-3xl border-2 p-5 transition-all cursor-pointer flex flex-col justify-between gap-4 hover:shadow-sm ${
-                      isCommunity
-                        ? 'border-[#84D8FF] dark:border-[#1CB0F6]/50 bg-[#EEF9FF]/60 dark:bg-[#132934]'
-                        : 'border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] hover:border-[#1CB0F6]'
-                    }`}
+                    className="text-left rounded-2xl border border-[#E5E7EB] dark:border-[#2B4049] bg-white dark:bg-[#1B2B32] hover:border-[#1CB0F6] p-5 transition-colors cursor-pointer flex items-center gap-4"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div
-                        className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                          isCommunity
-                            ? 'bg-[#1CB0F6] text-white'
-                            : 'bg-[#FFF4D6] dark:bg-[#FFC800]/20 text-[#D97706] dark:text-[#FFC800]'
-                        }`}
-                      >
-                        <Folder className="w-6 h-6 fill-current" />
-                      </div>
-                      <span className="text-[11px] font-extrabold text-[#1899D6] dark:text-[#5FD0FF] bg-[#EEF9FF] dark:bg-[#1CB0F6]/15 px-2.5 py-1 rounded-lg">
-                        {folder.files.length} file{folder.files.length === 1 ? '' : 's'}
-                      </span>
+                    <div
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                        isCommunity
+                          ? 'bg-[#EEF9FF] dark:bg-[#1CB0F6]/20 text-[#1899D6] dark:text-[#5FD0FF]'
+                          : 'bg-[#FFF7E6] dark:bg-[#FFC800]/15 text-[#D97706] dark:text-[#FFC800]'
+                      }`}
+                    >
+                      <Folder className="w-6 h-6 fill-current" />
                     </div>
-
-                    <div>
-                      <h2 className="font-display font-bold text-xl text-[#3C3C3C] dark:text-white">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-display font-bold text-base text-[#1F2937] dark:text-white truncate">
                         {folder.title}
                       </h2>
-                      <p className="text-xs font-semibold text-[#777777] dark:text-slate-400 mt-1">
-                        {folder.subtitle}
+                      <p className="text-xs font-medium text-[#6B7280] dark:text-slate-400 mt-0.5 tabular-nums">
+                        {folder.files.length} {folder.files.length === 1 ? 'note' : 'notes'}
+                        {isCommunity ? ' · Shared' : ' · Free summaries'}
                       </p>
-                    </div>
-
-                    <div className="pt-3 border-t border-[#F0F0F0] dark:border-[#24363F] flex items-center justify-between text-xs font-bold">
-                      <span className="text-[#2F7D00] dark:text-[#89E219]">
-                        {isCommunity
-                          ? subStatus.active
-                            ? 'All files unlocked'
-                            : `${freeFilesCount} free preview`
-                          : 'All unit summaries free'}
-                      </span>
-                      <span className="text-[#1899D6] dark:text-[#5FD0FF]">Open folder →</span>
                     </div>
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* Calm subtle footer note for free users instead of a loud banner */}
+          {!subStatus.active && onGoPlus && (
+            <div className="mt-6 flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#F8FAFC] dark:bg-[#1B2B32]/70 text-xs font-medium text-[#6B7280] dark:text-slate-400">
+              <span>
+                All unit summaries & {FREE_PRIVATE_NOTE_LIMIT} private notes are free.
+              </span>
+              <button
+                type="button"
+                onClick={onGoPlus}
+                className="font-bold text-[#7B5CFF] dark:text-[#C4B5FD] hover:underline cursor-pointer shrink-0"
+              >
+                Plus for unlimited →
+              </button>
             </div>
           )}
         </div>
@@ -1054,18 +982,10 @@ export function NotesView({
       {/* ==================== PRIVATE NOTES (TEXT, PHOTOS & FILES) ==================== */}
       {visibilityTab === 'private' && (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-[#FAFAFA] dark:bg-[#1B2B32] px-4 py-3">
-            <div className="text-xs font-semibold text-[#555555] dark:text-slate-300">
-              Private study notes with photos & files (PDF, TXT, DOC, images) saved just for you.
-            </div>
-            <button
-              type="button"
-              onClick={() => handleOpenCreateNote('private')}
-              className="btn-3d btn-3d-green px-4 h-10 rounded-xl font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Upload Private Note</span>
-            </button>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm font-medium text-[#6B7280] dark:text-slate-400">
+              Saved privately with optional photos and files.
+            </p>
           </div>
 
           {openPrivateFolder ? (
