@@ -32,10 +32,13 @@ import {
   saveIconPreference,
 } from '../utils/appIcon';
 import {
+  NotificationChannel,
   getMessageNotificationPermission,
   loadDmNotifyEnabled,
+  loadNotificationPrefs,
   requestMessageNotificationPermission,
   saveDmNotifyEnabled,
+  saveNotificationPrefs,
 } from '../utils/notifications';
 import {
   compressImageFile,
@@ -106,6 +109,7 @@ export function ProfileView({
     getMessageNotificationPermission(),
   );
   const [dmNotifyOn, setDmNotifyOn] = useState(() => loadDmNotifyEnabled(state.uid));
+  const [notifyPrefs, setNotifyPrefs] = useState(() => loadNotificationPrefs(state.uid));
 
   const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
 
@@ -176,7 +180,9 @@ export function ProfileView({
       return;
     }
     if (usernameStatus === 'taken') {
-      setUsernameError(`@${cleanNext} is already taken by another student. Please choose a different username.`);
+      setUsernameError(
+        `This username (@${cleanNext}) already exists — please change your username and pick a unique one.`,
+      );
       return;
     }
     setSavingProfile(true);
@@ -213,12 +219,25 @@ export function ProfileView({
       if (res === 'granted') {
         setDmNotifyOn(true);
         saveDmNotifyEnabled(state.uid, true);
+        setNotifyPrefs(saveNotificationPrefs(state.uid, {dm: true, groups: true, feed: true, updates: true}));
       }
       return;
     }
     const next = !dmNotifyOn;
     setDmNotifyOn(next);
     saveDmNotifyEnabled(state.uid, next);
+    setNotifyPrefs(saveNotificationPrefs(state.uid, {dm: next}));
+  };
+
+  const handleToggleNotifyChannel = async (channel: NotificationChannel) => {
+    if (dmPerm !== 'granted') {
+      const res = await requestMessageNotificationPermission();
+      setDmPerm(res);
+      if (res !== 'granted') return;
+    }
+    const next = saveNotificationPrefs(state.uid, {[channel]: !notifyPrefs[channel]});
+    setNotifyPrefs(next);
+    if (channel === 'dm') setDmNotifyOn(next.dm);
   };
 
   const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -840,12 +859,43 @@ export function ProfileView({
               <BellRing className="w-4 h-4" />
               <span>
                 {dmPerm === 'granted' && dmNotifyOn
-                  ? 'Phone Msg Alerts: ON'
-                  : 'Enable Phone Msg Alerts'}
+                  ? 'Phone Alerts: ON'
+                  : 'Enable Phone Alerts'}
               </span>
             </button>
           )}
         </div>
+
+        {/* Per-channel Phone Alert Preferences */}
+        {dmPerm !== 'unsupported' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(
+              [
+                {id: 'dm', label: 'Direct Chats'},
+                {id: 'groups', label: 'Group Messages'},
+                {id: 'feed', label: 'Feed Posts'},
+                {id: 'updates', label: 'App Updates'},
+              ] as const
+            ).map((ch) => {
+              const active = dmPerm === 'granted' && notifyPrefs[ch.id];
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => void handleToggleNotifyChannel(ch.id)}
+                  className={`h-9 px-3 rounded-xl border-2 text-xs font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#EFFFE2] dark:bg-[#1A3312] border-[#58CC02] text-[#2F7D00] dark:text-[#89E219]'
+                      : 'bg-[#F7F7F7] dark:bg-[#131F24] border-[#E5E5E5] dark:border-[#2F4651] text-[#777777] dark:text-slate-400'
+                  }`}
+                >
+                  <span className="truncate">{ch.label}</span>
+                  <span className="text-[10px] font-extrabold">{active ? 'ON' : 'OFF'}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
           <button

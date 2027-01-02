@@ -146,11 +146,82 @@
         "gameGrade": {"type": "number", "enum": [9, 10, 11, 12]},
         "gameSubject": {"type": "string", "maxLength": 40},
         "gameScore": {"type": "number"},
+        "createdAtMs": {"type": "number"},
         "createdAt": {"type": "string", "format": "date-time"}
       },
       "required": [
         "messageId", "senderId", "senderName", "senderUsername", "senderAvatarId",
         "type", "text", "gameKind", "gameGrade", "gameSubject", "gameScore", "createdAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique username lock mapping lowercase username to owning UID.",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "minLength": 1, "maxLength": 128},
+        "username": {"type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["uid", "username", "updatedAt"]
+    },
+    "ReadReceipt": {
+      "title": "ReadReceipt",
+      "description": "Per-user seen watermark inside a DM conversation or study group chat.",
+      "type": "object",
+      "properties": {
+        "userId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "lastReadAtMs": {"type": "number"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["userId", "lastReadAtMs", "updatedAt"]
+    },
+    "FeedComment": {
+      "title": "FeedComment",
+      "description": "Reply comment on a community feed post.",
+      "type": "object",
+      "properties": {
+        "commentId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "postId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "authorId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "authorName": {"type": "string", "minLength": 1, "maxLength": 60},
+        "authorUsername": {"type": "string", "minLength": 3, "maxLength": 24},
+        "authorAvatarId": {"type": "string", "minLength": 1, "maxLength": 32},
+        "text": {"type": "string", "minLength": 1, "maxLength": 400},
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["commentId", "postId", "authorId", "authorName", "authorUsername", "authorAvatarId", "text", "createdAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Public shared or private cloud study note with optional safe photo and document attachment.",
+      "type": "object",
+      "properties": {
+        "noteId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "visibility": {"type": "string", "enum": ["public", "private"]},
+        "authorId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "authorName": {"type": "string", "minLength": 1, "maxLength": 60},
+        "authorUsername": {"type": "string", "minLength": 3, "maxLength": 24},
+        "authorAvatarId": {"type": "string", "minLength": 1, "maxLength": 32},
+        "folderName": {"type": "string", "minLength": 1, "maxLength": 48},
+        "subject": {"type": "string", "minLength": 1, "maxLength": 36},
+        "title": {"type": "string", "minLength": 1, "maxLength": 90},
+        "body": {"type": "string", "maxLength": 6000},
+        "imageDataUrl": {"type": "string", "maxLength": 365000},
+        "attachmentName": {"type": "string", "maxLength": 90},
+        "attachmentMime": {"type": "string", "maxLength": 100},
+        "attachmentSize": {"type": "number"},
+        "attachmentDataUrl": {"type": "string", "maxLength": 525000},
+        "createdAtMs": {"type": "number"},
+        "updatedAtMs": {"type": "number"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": [
+        "noteId", "visibility", "authorId", "authorName", "authorUsername", "authorAvatarId",
+        "folderName", "subject", "title", "body", "imageDataUrl",
+        "attachmentName", "attachmentMime", "attachmentSize", "attachmentDataUrl",
+        "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"
       ]
     },
     "PaymentRequest": {
@@ -193,11 +264,12 @@
         "school": {"type": "string", "maxLength": 80},
         "grade": {"type": "number", "enum": [9, 10, 11, 12]},
         "avatarId": {"type": "string", "minLength": 1, "maxLength": 32},
-        "category": {"type": "string", "enum": ["tip", "flashcard", "milestone"]},
+        "category": {"type": "string", "enum": ["tip", "flashcard", "milestone", "news"]},
         "subjectTag": {"type": "string", "minLength": 1, "maxLength": 40},
         "title": {"type": "string", "maxLength": 100},
         "content": {"type": "string", "minLength": 2, "maxLength": 600},
         "flashcardBack": {"type": "string", "maxLength": 400},
+        "imageDataUrl": {"type": "string", "maxLength": 365000},
         "cheers": {"type": "number"},
         "createdAt": {"type": "string", "format": "date-time"},
         "updatedAt": {"type": "string", "format": "date-time"}
@@ -251,15 +323,21 @@
   },
   "firestore": {
     "/users/{userId}": {"schema": {"$ref": "#/entities/UserAccount"}, "description": "Owner-only student account."},
+    "/users/{userId}/privateNotes/{noteId}": {"schema": {"$ref": "#/entities/StudyNote"}, "description": "Owner-only private cloud study notes with optional photo/file attachments."},
     "/publicProfiles/{userId}": {"schema": {"$ref": "#/entities/PublicProfile"}, "description": "Public student directory cards."},
+    "/usernames/{usernameLower}": {"schema": {"$ref": "#/entities/UsernameReservation"}, "description": "Atomic unique username reservations."},
     "/follows/{followId}": {"schema": {"$ref": "#/entities/Follow"}, "description": "Student follow edges."},
     "/studyGroups/{groupId}": {"schema": {"$ref": "#/entities/StudyGroup"}, "description": "Public and private study groups."},
     "/studyGroups/{groupId}/notes/{noteId}": {"schema": {"$ref": "#/entities/GroupNote"}, "description": "Pinned study notes inside study groups."},
     "/groupInvites/{inviteCode}": {"schema": {"$ref": "#/entities/GroupInvite"}, "description": "Secret invite code lookup docs."},
     "/groupMessages/{groupId}/messages/{messageId}": {"schema": {"$ref": "#/entities/ChatMessage"}, "description": "Group chat and mini-game messages."},
+    "/groupMessages/{groupId}/receipts/{userId}": {"schema": {"$ref": "#/entities/ReadReceipt"}, "description": "Per-member seen watermarks for group chats."},
     "/conversations/{convId}": {"schema": {"$ref": "#/entities/Conversation"}, "description": "Direct 1-on-1 chat metadata."},
     "/conversations/{convId}/messages/{messageId}": {"schema": {"$ref": "#/entities/ChatMessage"}, "description": "Direct 1-on-1 messages and mini-game challenges."},
+    "/conversations/{convId}/receipts/{userId}": {"schema": {"$ref": "#/entities/ReadReceipt"}, "description": "Per-participant seen watermarks for direct chats."},
     "/feedPosts/{postId}": {"schema": {"$ref": "#/entities/LiveFeedPost"}, "description": "Live community study feeds."},
+    "/feedPosts/{postId}/comments/{commentId}": {"schema": {"$ref": "#/entities/FeedComment"}, "description": "Comments on community feed posts."},
+    "/sharedNotes/{noteId}": {"schema": {"$ref": "#/entities/StudyNote"}, "description": "Public shared study notes with optional photo/file attachments."},
     "/customCourses/{courseId}": {"schema": {"$ref": "#/entities/CustomCourse"}, "description": "Owner-published Grade 9-12 courses."},
     "/customExams/{examId}": {"schema": {"$ref": "#/entities/CustomExam"}, "description": "Owner-published Exam Room sets."},
     "/paymentRequests/{requestId}": {"schema": {"$ref": "#/entities/PaymentRequest"}, "description": "Telebirr and CBE transfer receipts."},

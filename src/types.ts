@@ -170,6 +170,7 @@ export interface FeedPost {
   title?: string;
   content: string;
   flashcardBack?: string;
+  imageDataUrl?: string;
   cheers: number;
   isUserPost?: boolean;
 }

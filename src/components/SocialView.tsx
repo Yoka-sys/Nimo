@@ -5,7 +5,9 @@ import {
   BellRing,
   Bookmark,
   Check,
+  CheckCheck,
   Heart,
+  ImagePlus,
   Loader2,
   Lock,
   Megaphone,
@@ -46,6 +48,7 @@ import {
   ChatMessage,
   ConversationMeta,
   PublicProfile,
+  ReadReceipt,
   StudyGroup,
   addMemberToGroup,
   createStudyGroup,
@@ -56,12 +59,15 @@ import {
   fetchStudyGroups,
   followUser,
   getGradeFromCourseId,
+  getMessageTimeMs,
   joinGroupById,
   joinPrivateGroupByCode,
   leaveStudyGroup,
   lookupUserByUsername,
+  markRoomRead,
   sendChatMessage,
   subscribeMessages,
+  subscribeRoomReceipts,
   unfollowUser,
 } from '../lib/socialSync';
 import {AppState, FeedPost, GradeLevel} from '../types';
@@ -71,6 +77,7 @@ import {
   requestMessageNotificationPermission,
   saveDmNotifyEnabled,
 } from '../utils/notifications';
+import {compressImageFile} from '../utils/security';
 import {getSubscriptionStatus, sanitizeUsername} from '../utils/storage';
 import {AvatarBadge} from './AvatarBadge';
 import {PlusBadge} from './PlusBadge';
@@ -175,6 +182,9 @@ export function SocialView({
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
   const [draftBack, setDraftBack] = useState('');
+  const [draftImageDataUrl, setDraftImageDataUrl] = useState<string>('');
+  const [draftImageError, setDraftImageError] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
   const [flippedIds, setFlippedIds] = useState<string[]>([]);
 
@@ -200,6 +210,7 @@ export function SocialView({
     getMessageNotificationPermission(),
   );
   const [dmNotifyOn, setDmNotifyOn] = useState(() => loadDmNotifyEnabled(state.uid));
+  const [dmReceipts, setDmReceipts] = useState<Record<string, ReadReceipt>>({});
   const dmEndRef = useRef<HTMLDivElement | null>(null);
 
   // Groups state
@@ -207,6 +218,7 @@ export function SocialView({
   const [activeGroup, setActiveGroup] = useState<StudyGroup | null>(null);
   const [groupPanel, setGroupPanel] = useState<'chat' | 'notes'>('chat');
   const [groupMessages, setGroupMessages] = useState<ChatMessage[]>([]);
+  const [groupReceipts, setGroupReceipts] = useState<Record<string, ReadReceipt>>({});
   const [groupMsgText, setGroupMsgText] = useState('');
   const [groupNotes, setGroupNotes] = useState<GroupNote[]>([]);
   const [noteTitle, setNoteTitle] = useState('');
@@ -338,18 +350,29 @@ export function SocialView({
       activeConvId,
       (msgs) => {
         setDmMessages(msgs);
+        if (state.uid && activeConvId) {
+          void markRoomRead('dm', activeConvId, state.uid, Date.now());
+        }
         setTimeout(() => dmEndRef.current?.scrollIntoView({behavior: 'smooth'}), 60);
       },
       (err) => setDmError(err),
     );
-    return () => unsub();
-  }, [activeConvId, activePeer?.uid, seedActivity.dmMessagesByPeer]);
+    const unsubReceipts = subscribeRoomReceipts('dm', activeConvId, setDmReceipts);
+    if (state.uid) {
+      void markRoomRead('dm', activeConvId, state.uid, Date.now());
+    }
+    return () => {
+      unsub();
+      unsubReceipts();
+    };
+  }, [activeConvId, activePeer?.uid, seedActivity.dmMessagesByPeer, state.uid]);
 
   // Subscribe to active group messages & notes (live Firestore or seeded public circles)
   useEffect(() => {
     if (!activeGroup) {
       setGroupMessages([]);
       setGroupNotes([]);
+      setGroupReceipts({});
       return;
     }
     if (activeGroup.groupId.startsWith('demo-grp-')) {
@@ -359,18 +382,30 @@ export function SocialView({
       const extraNotes = seedActivity.groupNotesByGroup[activeGroup.groupId] ?? [];
       setGroupMessages([...baseMsgs, ...extraMsgs]);
       setGroupNotes([...extraNotes, ...baseNotes]);
+      setGroupReceipts({});
       return;
     }
-    const unsubMsgs = subscribeMessages('group', activeGroup.groupId, setGroupMessages);
+    const unsubMsgs = subscribeMessages('group', activeGroup.groupId, (msgs) => {
+      setGroupMessages(msgs);
+      if (state.uid) {
+        void markRoomRead('group', activeGroup.groupId, state.uid, Date.now());
+      }
+    });
     const unsubNotes = subscribeGroupNotes(activeGroup.groupId, setGroupNotes);
+    const unsubReceipts = subscribeRoomReceipts('group', activeGroup.groupId, setGroupReceipts);
+    if (state.uid) {
+      void markRoomRead('group', activeGroup.groupId, state.uid, Date.now());
+    }
     return () => {
       unsubMsgs();
       unsubNotes();
+      unsubReceipts();
     };
   }, [
     activeGroup?.groupId,
     seedActivity.groupMessagesByGroup,
     seedActivity.groupNotesByGroup,
+    state.uid,
   ]);
 
   const studentsById = useMemo(() => {
@@ -454,17 +489,56 @@ export function SocialView({
     }
   };
 
+  const openProfileByMeta = (meta: {
+    uid: string;
+    name: string;
+    username: string;
+    avatarId?: string;
+  }) => {
+    if (!onOpenPublicProfile) return;
+    const known = studentsById.get(meta.uid);
+    if (known) {
+      onOpenPublicProfile(known);
+      return;
+    }
+    onOpenPublicProfile({
+      uid: meta.uid,
+      name: meta.name,
+      username: meta.username.replace(/^@+/, ''),
+      school: 'Ethiopian Scholar',
+      avatarId: meta.avatarId || 'owl',
+      grade: getGradeFromCourseId(state.activeCourseId),
+      xp: 0,
+      streak: 0,
+    });
+  };
+
+  const handleSelectFeedPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDraftImageError(null);
+    try {
+      const compressed = await compressImageFile(file, 960, 0.78);
+      setDraftImageDataUrl(compressed);
+    } catch (err) {
+      setDraftImageError(err instanceof Error ? err.message : 'Could not attach photo.');
+    }
+  };
+
   const handlePublishPost = async () => {
-    if (!draftContent.trim()) return;
+    if (!draftContent.trim() && !draftImageDataUrl) return;
     setPosting(true);
+    setDraftImageError(null);
     try {
       if (state.uid) {
         const created = await createLiveFeedPost(state.uid, state, {
           category: draftCategory,
           subjectTag: draftTag,
           title: draftTitle,
-          content: draftContent,
+          content: draftContent.trim() || 'Shared a photo!',
           flashcardBack: draftCategory === 'flashcard' ? draftBack : '',
+          imageDataUrl: draftImageDataUrl || undefined,
         });
         setLivePosts((prev) => [created, ...prev]);
       } else {
@@ -478,14 +552,18 @@ export function SocialView({
           category: draftCategory,
           subjectTag: draftTag,
           title: draftTitle || undefined,
-          content: draftContent,
+          content: draftContent.trim() || 'Shared a photo!',
           flashcardBack: draftCategory === 'flashcard' ? draftBack : undefined,
+          imageDataUrl: draftImageDataUrl || undefined,
         });
       }
       setDraftTitle('');
       setDraftContent('');
       setDraftBack('');
+      setDraftImageDataUrl('');
       setComposerOpen(false);
+    } catch (err) {
+      setDraftImageError(err instanceof Error ? err.message : 'Could not publish post.');
     } finally {
       setPosting(false);
     }
@@ -1037,6 +1115,21 @@ export function SocialView({
                     {post.content}
                   </p>
 
+                  {post.imageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxImage(post.imageDataUrl!)}
+                      className="mt-3 block w-full overflow-hidden rounded-2xl border border-[#E5E5E5] dark:border-[#2F4651] bg-[#F8FAFC] dark:bg-[#131F24] cursor-zoom-in"
+                    >
+                      <img
+                        src={post.imageDataUrl}
+                        alt={post.title || 'Shared study photo'}
+                        className="w-full max-h-[360px] object-cover"
+                        loading="lazy"
+                      />
+                    </button>
+                  )}
+
                   {post.flashcardBack && (
                     <button
                       type="button"
@@ -1166,25 +1259,71 @@ export function SocialView({
                     Say hello to {activePeer.name}!
                   </div>
                 )}
-                {dmMessages.map((msg) => {
-                  const mine = msg.senderId === state.uid;
-                  return (
-                    <div
-                      key={msg.messageId}
-                      className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
-                    >
+                {(() => {
+                  const peerReadMs = activePeer ? dmReceipts[activePeer.uid]?.lastReadAtMs ?? 0 : 0;
+                  const lastMyMsgId = [...dmMessages]
+                    .reverse()
+                    .find((m) => m.senderId === state.uid)?.messageId;
+                  return dmMessages.map((msg) => {
+                    const mine = msg.senderId === state.uid;
+                    const msgMs = getMessageTimeMs(msg);
+                    const isSeen = mine && peerReadMs > 0 && msgMs > 0 && peerReadMs >= msgMs;
+                    const showSeenCaption = mine && msg.messageId === lastMyMsgId;
+                    const timeStr =
+                      msgMs > 0
+                        ? new Date(msgMs).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '';
+                    return (
                       <div
-                        className={`max-w-[78%] px-3.5 py-2.5 rounded-2xl text-sm font-semibold leading-snug ${
-                          mine
-                            ? 'bg-[#1CB0F6] text-white rounded-br-sm'
-                            : 'bg-white dark:bg-[#1B2B32] text-[#3C3C3C] dark:text-white border border-[#E5E5E5] dark:border-[#2F4651] rounded-bl-sm'
-                        }`}
+                        key={msg.messageId}
+                        className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
                       >
-                        {msg.text}
+                        <div
+                          className={`max-w-[78%] px-3.5 py-2.5 rounded-2xl text-sm font-semibold leading-snug ${
+                            mine
+                              ? 'bg-[#1CB0F6] text-white rounded-br-sm'
+                              : 'bg-white dark:bg-[#1B2B32] text-[#3C3C3C] dark:text-white border border-[#E5E5E5] dark:border-[#2F4651] rounded-bl-sm'
+                          }`}
+                        >
+                          <div>{msg.text}</div>
+                          <div
+                            className={`mt-1 flex items-center justify-end gap-1 text-[10px] font-bold ${
+                              mine ? 'text-white/85' : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            {timeStr && <span className="tabular-nums">{timeStr}</span>}
+                            {mine && (
+                              <span
+                                title={isSeen ? 'Seen' : 'Sent / Delivered'}
+                                className="inline-flex items-center"
+                              >
+                                {isSeen ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-[#DDF4FF] stroke-[2.6]" />
+                                ) : (
+                                  <CheckCheck className="w-3.5 h-3.5 text-white/60" />
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {showSeenCaption && (
+                          <span
+                            className={`mt-0.5 px-1 text-[10px] font-bold ${
+                              isSeen
+                                ? 'text-[#0284C7] dark:text-[#38BDF8]'
+                                : 'text-[#94A3B8] dark:text-slate-500'
+                            }`}
+                          >
+                            {isSeen ? 'Seen' : 'Delivered'}
+                          </span>
+                        )}
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
                 <div ref={dmEndRef} />
               </div>
 
@@ -1300,14 +1439,24 @@ export function SocialView({
               <div className="rounded-3xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#1B2B32] overflow-hidden divide-y divide-[#E5E5E5] dark:divide-[#24363F]">
                 {chatListPeers.length > 0 &&
                   chatListPeers.map(({peer, lastMessage}) => (
-                    <button
+                    <div
                       key={peer.uid}
-                      type="button"
-                      onClick={() => openDmWith(peer)}
-                      className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#FAFAFA] dark:hover:bg-[#24363F] transition-colors text-left cursor-pointer"
+                      className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#FAFAFA] dark:hover:bg-[#24363F] transition-colors text-left"
                     >
-                      <AvatarBadge name={peer.name} avatarId={peer.avatarId} size={46} />
-                      <div className="flex-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenPublicProfile?.(peer)}
+                        className="shrink-0 cursor-pointer"
+                        aria-label={`View ${peer.name}'s profile`}
+                        title={`View ${peer.name}'s profile`}
+                      >
+                        <AvatarBadge name={peer.name} avatarId={peer.avatarId} size={46} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDmWith(peer)}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 min-w-0">
                             <span className="font-display font-bold text-sm text-[#3C3C3C] dark:text-white truncate">
@@ -1322,8 +1471,8 @@ export function SocialView({
                         <p className="text-xs font-semibold text-[#777777] dark:text-slate-400 truncate mt-0.5">
                           {lastMessage || 'Tap to start a conversation'}
                         </p>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                   ))}
 
                 <div className="p-4 bg-[#FAFAFA] dark:bg-[#131F24]/60">
@@ -1466,11 +1615,20 @@ export function SocialView({
                   <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAFAFA] dark:bg-[#131F24]">
                     {groupMessages.map((msg) => {
                       const mine = msg.senderId === state.uid;
+                      const msgMs = getMessageTimeMs(msg);
+                      const seenByCount = mine
+                        ? Object.values(groupReceipts).filter(
+                            (r) => r.userId !== state.uid && msgMs > 0 && r.lastReadAtMs >= msgMs,
+                          ).length
+                        : 0;
                       const senderPlus = Boolean(
                         studentsById.get(msg.senderId)?.isPlus || (mine && userIsPlus),
                       );
                       return (
-                        <div key={msg.messageId} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                        <div
+                          key={msg.messageId}
+                          className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
+                        >
                           <div
                             className={`max-w-[78%] px-3.5 py-2 rounded-2xl text-sm font-semibold ${
                               mine
@@ -1479,14 +1637,37 @@ export function SocialView({
                             }`}
                           >
                             {!mine && (
-                              <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#1899D6] mb-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openProfileByMeta({
+                                    uid: msg.senderId,
+                                    name: msg.senderName,
+                                    username: msg.senderUsername,
+                                    avatarId: msg.senderAvatarId,
+                                  })
+                                }
+                                className="flex items-center gap-1 text-[10px] font-extrabold text-[#1899D6] hover:underline mb-0.5 cursor-pointer"
+                              >
                                 <span>
                                   {msg.senderName} (@{msg.senderUsername})
                                 </span>
                                 {senderPlus && <PlusBadge compact />}
+                              </button>
+                            )}
+                            <div>{msg.text}</div>
+                            {mine && (
+                              <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] font-bold text-white/80">
+                                {seenByCount > 0 ? (
+                                  <>
+                                    <CheckCheck className="w-3.5 h-3.5 text-[#CCFBF1]" />
+                                    <span>Seen by {seenByCount}</span>
+                                  </>
+                                ) : (
+                                  <Check className="w-3 h-3 text-white/70" />
+                                )}
                               </div>
                             )}
-                            {msg.text}
                           </div>
                         </div>
                       );
@@ -1557,12 +1738,22 @@ export function SocialView({
                               <div className="font-display font-bold text-sm text-[#3C3C3C] dark:text-white">
                                 {note.title}
                               </div>
-                              <div className="flex items-center gap-1 text-[10px] font-bold text-[#1899D6] mt-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openProfileByMeta({
+                                    uid: note.authorId,
+                                    name: note.authorName,
+                                    username: note.authorUsername,
+                                  })
+                                }
+                                className="flex items-center gap-1 text-[10px] font-bold text-[#1899D6] hover:underline mt-0.5 cursor-pointer"
+                              >
                                 <span>
                                   {note.authorName} (@{note.authorUsername})
                                 </span>
                                 {noteAuthorPlus && <PlusBadge compact />}
-                              </div>
+                              </button>
                             </div>
                             {(note.authorId === state.uid || activeGroup.ownerId === state.uid) && (
                               <button
@@ -1770,9 +1961,49 @@ export function SocialView({
                   className="w-full h-10 px-3.5 rounded-xl bg-[#EEF9FF] dark:bg-[#132934] border border-[#84D8FF] text-sm font-semibold text-[#3C3C3C] dark:text-white"
                 />
               )}
+
+              {/* Photo Upload for Feed Posts */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 px-3.5 h-9 rounded-xl bg-[#F0F9FF] dark:bg-[#132934] border border-[#84D8FF] dark:border-[#1CB0F6]/50 text-xs font-bold text-[#0B5D86] dark:text-[#7DD3FC] cursor-pointer hover:bg-[#E0F2FE]">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>{draftImageDataUrl ? 'Change Photo' : 'Add Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleSelectFeedPhoto}
+                      className="hidden"
+                    />
+                  </label>
+                  <span className="text-[10px] font-semibold text-[#94A3B8]">
+                    JPG, PNG, or WebP
+                  </span>
+                </div>
+                {draftImageDataUrl && (
+                  <div className="relative overflow-hidden rounded-2xl border border-[#E5E5E5] dark:border-[#2F4651]">
+                    <img
+                      src={draftImageDataUrl}
+                      alt="Selected preview"
+                      className="w-full max-h-48 object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDraftImageDataUrl('')}
+                      aria-label="Remove photo"
+                      className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+                {draftImageError && (
+                  <p className="text-xs font-bold text-[#FF4B4B]">{draftImageError}</p>
+                )}
+              </div>
+
               <button
                 type="button"
-                disabled={posting || !draftContent.trim()}
+                disabled={posting || (!draftContent.trim() && !draftImageDataUrl)}
                 onClick={handlePublishPost}
                 className="btn-3d btn-3d-blue w-full h-11 rounded-2xl font-display font-bold text-sm cursor-pointer disabled:opacity-50"
               >
@@ -1827,14 +2058,39 @@ export function SocialView({
                     const canDeleteLocal = c.commentId.startsWith('local_cmt_');
                     return (
                       <div key={c.commentId} className="flex items-start gap-2.5">
-                        <AvatarBadge name={c.authorName} avatarId={c.authorAvatarId} size={32} />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openProfileByMeta({
+                              uid: c.authorId,
+                              name: c.authorName,
+                              username: c.authorUsername,
+                              avatarId: c.authorAvatarId,
+                            })
+                          }
+                          className="shrink-0 cursor-pointer"
+                          aria-label={`View ${c.authorName}'s profile`}
+                        >
+                          <AvatarBadge name={c.authorName} avatarId={c.authorAvatarId} size={32} />
+                        </button>
                         <div className="flex-1 min-w-0 bg-[#F7F7F7] dark:bg-[#131F24] rounded-2xl px-3 py-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 flex-wrap font-bold text-xs text-[#3C3C3C] dark:text-white">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openProfileByMeta({
+                                  uid: c.authorId,
+                                  name: c.authorName,
+                                  username: c.authorUsername,
+                                  avatarId: c.authorAvatarId,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 flex-wrap font-bold text-xs text-[#3C3C3C] dark:text-white hover:underline cursor-pointer"
+                            >
                               <span>{c.authorName}</span>
                               {cPlus && <PlusBadge compact />}
                               <span className="text-[#1899D6]">@{c.authorUsername}</span>
-                            </span>
+                            </button>
                             {(c.authorId === state.uid || isAdmin) && (
                               <button
                                 type="button"
@@ -2107,6 +2363,34 @@ export function SocialView({
                 )}
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ==================== LIGHTBOX: ZOOM FEED PHOTO ==================== */}
+      <AnimatePresence>
+        {lightboxImage && (
+          <motion.div
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            exit={{opacity: 0}}
+            onClick={() => setLightboxImage(null)}
+            className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Close photo"
+              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-6 h-6" />
+            </button>
+            <img
+              src={lightboxImage}
+              alt="Full size post photo"
+              className="max-w-full max-h-[88vh] rounded-2xl object-contain"
+              onClick={(e) => e.stopPropagation()}
+            />
           </motion.div>
         )}
       </AnimatePresence>

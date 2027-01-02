@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {DAILY_QUESTS} from '../data/community';
 import {COURSES, getCourseById} from '../data/curriculum';
+import {buildUnitFinalExam, UnitExamQuestion} from '../data/lessonEnricher';
 import {
   AppState,
   Course,
@@ -148,51 +149,17 @@ const PIP_QUIPS = [
 // S-curve horizontal offsets (in px)
 const S_OFFSETS = [0, 56, 84, 34, -46, -80, -34];
 
-interface UnitTextbookQuestion {
-  prompt: string;
-  options: string[];
-  correctIndex: number;
-  explanation: string;
-  sourceLabel: string;
-}
-
-function pickUnitTextbookQuestion(unit: CurriculumUnit): UnitTextbookQuestion | null {
-  const bossLessons = unit.lessons.filter((l) => l.kind === 'boss');
-  const orderedLessons = [
-    ...bossLessons,
-    ...unit.lessons.filter((l) => l.kind !== 'boss').slice().reverse(),
-  ];
-  for (const lesson of orderedLessons) {
-    const candidates = lesson.steps.filter(
-      (s) => s.type === 'mcq' || s.type === 'true-false',
-    );
-    const chosen = candidates[candidates.length - 1];
-    if (chosen) {
-      if (chosen.type === 'mcq') {
-        return {
-          prompt: chosen.prompt,
-          options: chosen.options,
-          correctIndex: chosen.correctIndex,
-          explanation: chosen.explanation,
-          sourceLabel: `Unit ${unit.unitNumber} · ${lesson.title}`,
-        };
-      }
-      return {
-        prompt: chosen.statement,
-        options: ['True', 'False'],
-        correctIndex: chosen.correctAnswer ? 0 : 1,
-        explanation: chosen.explanation,
-        sourceLabel: `Unit ${unit.unitNumber} · ${lesson.title}`,
-      };
-    }
-  }
-  return null;
-}
-
 interface ActiveCheckpointModal {
   checkpointId: string;
   label: string;
-  question: UnitTextbookQuestion;
+  unitNumber: number;
+  questions: UnitExamQuestion[];
+}
+
+interface FinalAnswerRecord {
+  question: UnitExamQuestion;
+  selectedIndex: number;
+  correct: boolean;
 }
 
 export function RoadmapView({
@@ -215,10 +182,13 @@ export function RoadmapView({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [quipIdx, setQuipIdx] = useState(0);
 
-  // End-of-unit textbook question checkpoint modal state
+  // End-of-unit 15-question final exam modal state
   const [checkpointModal, setCheckpointModal] = useState<ActiveCheckpointModal | null>(null);
+  const [finalIdx, setFinalIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
-  const [checkpointAnswerState, setCheckpointAnswerState] = useState<'idle' | 'wrong' | 'won'>('idle');
+  const [finalChecked, setFinalChecked] = useState(false);
+  const [finalRecords, setFinalRecords] = useState<FinalAnswerRecord[]>([]);
+  const [finalDone, setFinalDone] = useState(false);
 
   const flatLessons = useMemo(() => {
     const items: {lesson: Lesson; unit: CurriculumUnit; globalIndex: number}[] = [];
@@ -231,12 +201,27 @@ export function RoadmapView({
     return items;
   }, [course]);
 
+  // First uncompleted lesson overall (used only for the "Jump In" quick button)
   const firstUncompletedIndex = useMemo(() => {
     const found = flatLessons.findIndex(
       (item) => !state.completedLessonIds.includes(item.lesson.id),
     );
     return found === -1 ? flatLessons.length - 1 : found;
   }, [flatLessons, state.completedLessonIds]);
+
+  // Per-unit first uncompleted lesson index:
+  // Every unit's first topic is unlocked so students can jump between units freely,
+  // while topics inside a unit stay strictly locked until the previous topic is completed.
+  const unitNextIdxMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const unit of course.units) {
+      const idx = unit.lessons.findIndex(
+        (lesson) => !state.completedLessonIds.includes(lesson.id),
+      );
+      map.set(unit.id, idx === -1 ? unit.lessons.length : idx);
+    }
+    return map;
+  }, [course.units, state.completedLessonIds]);
 
   const activeEntry = flatLessons[firstUncompletedIndex];
   const totalLessonsCount = flatLessons.length;
@@ -271,27 +256,61 @@ export function RoadmapView({
 
   const openCheckpoint = (
     checkpointId: string,
-    label: string,
-    question: UnitTextbookQuestion,
+    unit: CurriculumUnit,
   ) => {
-    setCheckpointModal({checkpointId, label, question});
+    const questions = buildUnitFinalExam(unit, course.subject, 15);
+    setCheckpointModal({
+      checkpointId,
+      label: `Unit ${unit.unitNumber} Final Exam`,
+      unitNumber: unit.unitNumber,
+      questions,
+    });
+    setFinalIdx(0);
     setSelectedOption(null);
-    setCheckpointAnswerState('idle');
+    setFinalChecked(false);
+    setFinalRecords([]);
+    setFinalDone(false);
   };
 
   const handleCheckCheckpointAnswer = () => {
-    if (!checkpointModal || selectedOption === null) return;
-    if (selectedOption === checkpointModal.question.correctIndex) {
-      setCheckpointAnswerState('won');
-      onClaimChest(checkpointModal.checkpointId, 35, 20);
-      confetti({
-        particleCount: 110,
-        spread: 80,
-        origin: {y: 0.58},
-        colors: ['#58CC02', '#FFC800', '#1CB0F6', '#7B5CFF'],
-      });
-    } else {
-      setCheckpointAnswerState('wrong');
+    if (!checkpointModal || selectedOption === null || finalChecked) return;
+    const currentQ = checkpointModal.questions[finalIdx];
+    if (!currentQ) return;
+    const isCorrect = selectedOption === currentQ.correctIndex;
+    setFinalChecked(true);
+    setFinalRecords((prev) => [
+      ...prev,
+      {question: currentQ, selectedIndex: selectedOption, correct: isCorrect},
+    ]);
+  };
+
+  const handleAdvanceFinalQuestion = () => {
+    if (!checkpointModal) return;
+    if (finalIdx + 1 >= checkpointModal.questions.length) {
+      setFinalDone(true);
+      const correctCount = finalRecords.filter((r) => r.correct).length;
+      const totalQ = Math.max(1, checkpointModal.questions.length);
+      const passed = correctCount / totalQ >= 0.7;
+      if (passed) {
+        onClaimChest(checkpointModal.checkpointId, 60, 30);
+        confetti({
+          particleCount: 120,
+          spread: 85,
+          origin: {y: 0.58},
+          colors: ['#58CC02', '#FFC800', '#1CB0F6', '#7B5CFF'],
+        });
+      }
+      return;
+    }
+    setFinalIdx((i) => i + 1);
+    setSelectedOption(null);
+    setFinalChecked(false);
+  };
+
+  const jumpToUnit = (unitId: string) => {
+    const el = document.getElementById(`roadmap-unit-${unitId}`);
+    if (el) {
+      el.scrollIntoView({behavior: 'smooth', block: 'start'});
     }
   };
 
@@ -405,7 +424,46 @@ export function RoadmapView({
             </div>
           )}
 
-          {/* Units & Winding S-Curve Nodes + End-of-Unit Textbook Review Checkpoint */}
+          {/* Unit Jump Bar — Jump directly to any unit; topics inside each unit unlock one by one */}
+          <div className="w-full max-w-xl mb-5">
+            <div className="flex items-center justify-between mb-2 px-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#777777] dark:text-slate-400">
+                Jump to any unit
+              </span>
+              <span className="text-[11px] font-bold text-[#9CA3AF] dark:text-slate-500">
+                Topics unlock step by step
+              </span>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1.5 no-scrollbar">
+              {course.units.map((u) => {
+                const uDone = u.lessons.filter((l) =>
+                  state.completedLessonIds.includes(l.id),
+                ).length;
+                const uFinished = uDone === u.lessons.length && u.lessons.length > 0;
+                const st = UNIT_STYLES[u.color];
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => jumpToUnit(u.id)}
+                    className={`shrink-0 h-9 px-3 rounded-xl border-2 text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-transform active:scale-95 ${
+                      uFinished
+                        ? 'bg-[#FFFBEB] dark:bg-[#2B2412] border-[#FFC800] text-[#B45309] dark:text-[#FCD34D]'
+                        : 'bg-white dark:bg-[#1B2B32] border-[#E5E5E5] dark:border-[#2F4651] text-[#3C3C3C] dark:text-slate-100 hover:border-[#1CB0F6]'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${uFinished ? 'bg-[#FFC800]' : st.bannerBg}`}
+                    />
+                    <span>U{u.unitNumber}</span>
+                    {uFinished && <Check className="w-3 h-3 stroke-[3]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Units & Winding S-Curve Nodes + End-of-Unit 15-Question Final Exam */}
           <div className="w-full max-w-xl flex flex-col gap-9">
             {course.units.map((unit, uIdx) => {
               const style = UNIT_STYLES[unit.color];
@@ -414,20 +472,21 @@ export function RoadmapView({
                 state.completedLessonIds.includes(item.lesson.id),
               ).length;
               const unitComplete = unitDoneCount === unitLessons.length && unitLessons.length > 0;
+              const unitActiveIdx = unitNextIdxMap.get(unit.id) ?? 0;
 
-              // Each unit ends with a textbook review question checkpoint from the unit itself
+              // Each unit ends with a 15-question final exam drawn from the textbook itself
               const checkpointId = `${course.id}-${unit.id}-chest`;
               const checkpointPassed = state.openedChestIds.includes(checkpointId);
-              const checkpointQuestion = pickUnitTextbookQuestion(unit);
               const checkpointUnlocked = unitComplete;
 
               return (
                 <motion.section
                   key={unit.id}
+                  id={`roadmap-unit-${unit.id}`}
                   initial={{opacity: 0, y: 18}}
                   animate={{opacity: 1, y: 0}}
-                  transition={{delay: uIdx * 0.08, duration: 0.32}}
-                  className="w-full"
+                  transition={{delay: uIdx * 0.05, duration: 0.28}}
+                  className="w-full scroll-mt-24"
                 >
                   {/* Color-coded Unit Banner */}
                   <div
@@ -475,8 +534,7 @@ export function RoadmapView({
 
                     {unitLessons.map((entry, idx) => {
                       const isDone = state.completedLessonIds.includes(entry.lesson.id);
-                      const isActive =
-                        !isDone && entry.globalIndex === firstUncompletedIndex;
+                      const isActive = !isDone && idx === unitActiveIdx;
                       const isLocked = !isDone && !isActive;
 
                       const offsetX = S_OFFSETS[idx % S_OFFSETS.length];
@@ -610,71 +668,59 @@ export function RoadmapView({
                       );
                     })}
 
-                    {/* ---- END-OF-UNIT TEXTBOOK QUESTION CHECKPOINT ---- */}
-                    {checkpointQuestion && (
-                      <div className="relative z-10 flex flex-col items-center mt-2">
-                        {checkpointUnlocked && !checkpointPassed && (
-                          <div className="mb-2 px-2.5 py-0.5 rounded-lg bg-[#E6F7FF] dark:bg-[#152E3A] border border-[#1CB0F6] text-[10px] font-extrabold text-[#1899D6] dark:text-[#5FD0FF] tracking-wide">
-                            UNIT {unit.unitNumber} TEXTBOOK CHECK
-                          </div>
+                    {/* ---- END-OF-UNIT 15-QUESTION FINAL EXAM ---- */}
+                    <div className="relative z-10 flex flex-col items-center mt-2">
+                      {checkpointUnlocked && !checkpointPassed && (
+                        <div className="mb-2 px-2.5 py-0.5 rounded-lg bg-[#E6F7FF] dark:bg-[#152E3A] border border-[#1CB0F6] text-[10px] font-extrabold text-[#1899D6] dark:text-[#5FD0FF] tracking-wide">
+                          UNIT {unit.unitNumber} FINAL · 15 QS
+                        </div>
+                      )}
+                      <motion.button
+                        type="button"
+                        whileHover={checkpointUnlocked ? {scale: 1.09} : undefined}
+                        whileTap={checkpointUnlocked ? {scale: 0.94} : undefined}
+                        onClick={() => {
+                          if (!checkpointUnlocked) {
+                            showToast(
+                              `Complete all topics in Unit ${unit.unitNumber} to unlock the 15-question Unit Final!`,
+                              checkpointId,
+                            );
+                          } else {
+                            openCheckpoint(checkpointId, unit);
+                          }
+                        }}
+                        aria-label={`Unit ${unit.unitNumber} 15-question final exam`}
+                        className={`relative w-[80px] h-[74px] rounded-2xl flex items-center justify-center border-2 cursor-pointer transition-all ${
+                          shakingId === checkpointId ? 'animate-shake' : ''
+                        } ${
+                          checkpointPassed
+                            ? 'bg-[#58CC02] border-[#46A302] shadow-[0_6px_0_#3A8A00] text-white'
+                            : checkpointUnlocked
+                              ? `${style.nodeBg} border-white/40 ${style.nodeShadow} text-white`
+                              : 'bg-[#ECECEC] dark:bg-[#24363F] border-[#D4D4D4] dark:border-[#2F4651] text-[#9E9E9E] shadow-[0_5px_0_#CECECE] dark:shadow-[0_5px_0_#152228]'
+                        }`}
+                      >
+                        {checkpointPassed ? (
+                          <Check className="w-8 h-8 stroke-[3.5]" />
+                        ) : checkpointUnlocked ? (
+                          <ClipboardCheck className="w-9 h-9" />
+                        ) : (
+                          <Lock className="w-7 h-7" />
                         )}
-                        <motion.button
-                          type="button"
-                          whileHover={checkpointUnlocked && !checkpointPassed ? {scale: 1.09} : undefined}
-                          whileTap={checkpointUnlocked && !checkpointPassed ? {scale: 0.94} : undefined}
-                          onClick={() => {
-                            if (checkpointPassed) {
-                              openCheckpoint(
-                                checkpointId,
-                                `Unit ${unit.unitNumber} Textbook Question`,
-                                checkpointQuestion,
-                              );
-                            } else if (!checkpointUnlocked) {
-                              showToast(
-                                `Finish all lessons in Unit ${unit.unitNumber} to unlock the textbook review question!`,
-                                checkpointId,
-                              );
-                            } else {
-                              openCheckpoint(
-                                checkpointId,
-                                `Unit ${unit.unitNumber} Textbook Question`,
-                                checkpointQuestion,
-                              );
-                            }
-                          }}
-                          aria-label={`Unit ${unit.unitNumber} textbook review question`}
-                          className={`relative w-[76px] h-[72px] rounded-2xl flex items-center justify-center border-2 cursor-pointer transition-all ${
-                            shakingId === checkpointId ? 'animate-shake' : ''
-                          } ${
-                            checkpointPassed
-                              ? 'bg-[#58CC02] border-[#46A302] shadow-[0_6px_0_#3A8A00] text-white'
-                              : checkpointUnlocked
-                                ? `${style.nodeBg} border-white/40 ${style.nodeShadow} text-white`
-                                : 'bg-[#ECECEC] dark:bg-[#24363F] border-[#D4D4D4] dark:border-[#2F4651] text-[#9E9E9E] shadow-[0_5px_0_#CECECE] dark:shadow-[0_5px_0_#152228]'
-                          }`}
-                        >
-                          {checkpointPassed ? (
-                            <Check className="w-8 h-8 stroke-[3.5]" />
-                          ) : checkpointUnlocked ? (
-                            <ClipboardCheck className="w-9 h-9" />
-                          ) : (
-                            <Lock className="w-7 h-7" />
-                          )}
-                        </motion.button>
-                        <div className="mt-2 text-center">
-                          <div className="font-display font-bold text-xs text-[#3C3C3C] dark:text-slate-200">
-                            {checkpointPassed
-                              ? `Unit ${unit.unitNumber} Verified`
-                              : `Unit ${unit.unitNumber} Textbook Check`}
-                          </div>
-                          <div className="text-[11px] font-bold text-[#777777] dark:text-slate-400">
-                            {checkpointPassed
-                              ? 'Tap to review again'
-                              : 'End-of-unit textbook question'}
-                          </div>
+                      </motion.button>
+                      <div className="mt-2 text-center">
+                        <div className="font-display font-bold text-xs text-[#3C3C3C] dark:text-slate-200">
+                          {checkpointPassed
+                            ? `Unit ${unit.unitNumber} Final Passed`
+                            : `Unit ${unit.unitNumber} Final Exam`}
+                        </div>
+                        <div className="text-[11px] font-bold text-[#777777] dark:text-slate-400">
+                          {checkpointPassed
+                            ? '15 questions · Tap to retake'
+                            : '15 textbook questions'}
                         </div>
                       </div>
-                    )}
+                    </div>
                   </div>
                 </motion.section>
               );
@@ -818,123 +864,226 @@ export function RoadmapView({
         )}
       </AnimatePresence>
 
-      {/* End-of-Unit Textbook Question Checkpoint Modal */}
+      {/* End-of-Unit 15-Question Final Exam Modal */}
       <AnimatePresence>
-        {checkpointModal && (
-          <motion.div
-            initial={{opacity: 0}}
-            animate={{opacity: 1}}
-            exit={{opacity: 0}}
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-            onClick={() => setCheckpointModal(null)}
-          >
+        {checkpointModal && (() => {
+          const totalQ = checkpointModal.questions.length;
+          const currentQ = checkpointModal.questions[finalIdx];
+          const scoreCount = finalRecords.filter((r) => r.correct).length;
+          const scorePct = Math.round((scoreCount / Math.max(1, totalQ)) * 100);
+          const passed = scorePct >= 70;
+          const progressPct = finalDone
+            ? 100
+            : Math.round(((finalIdx + (finalChecked ? 1 : 0)) / Math.max(1, totalQ)) * 100);
+          const missed = finalRecords.filter((r) => !r.correct);
+
+          return (
             <motion.div
-              initial={{scale: 0.88, opacity: 0, y: 24}}
-              animate={{scale: 1, opacity: 1, y: 0}}
-              exit={{scale: 0.9, opacity: 0, y: 24}}
-              transition={{type: 'spring', stiffness: 300, damping: 24}}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-white dark:bg-[#1B2B32] rounded-3xl p-6 max-h-[90vh] overflow-y-auto"
+              initial={{opacity: 0}}
+              animate={{opacity: 1}}
+              exit={{opacity: 0}}
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setCheckpointModal(null)}
             >
-              <div className="flex items-center justify-between mb-3">
-                <div className="inline-flex items-center gap-2 font-display font-bold text-lg text-[#1899D6] dark:text-[#5FD0FF]">
-                  <ClipboardCheck className="w-5 h-5" />
-                  <span>{checkpointModal.label}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCheckpointModal(null)}
-                  className="w-9 h-9 rounded-xl hover:bg-[#F7F7F7] dark:hover:bg-[#24363F] flex items-center justify-center text-[#777777] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {checkpointAnswerState !== 'won' ? (
-                <div>
-                  <p className="text-xs font-bold text-[#777777] dark:text-slate-400 mb-3">
-                    {checkpointModal.question.sourceLabel}
-                  </p>
-                  <h3 className="font-display font-bold text-lg text-[#3C3C3C] dark:text-white leading-snug mb-4">
-                    {checkpointModal.question.prompt}
-                  </h3>
-                  <div className="flex flex-col gap-2.5">
-                    {checkpointModal.question.options.map((opt, idx) => {
-                      const picked = selectedOption === idx;
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() => {
-                            setSelectedOption(idx);
-                            if (checkpointAnswerState === 'wrong') setCheckpointAnswerState('idle');
-                          }}
-                          className={`btn-3d p-3.5 rounded-2xl border-2 text-left text-sm font-bold cursor-pointer ${
-                            picked
-                              ? 'border-[#1CB0F6] bg-[#E6F7FF] dark:bg-[#152E3A] text-[#3C3C3C] dark:text-white shadow-[0_3px_0_#1899D6]'
-                              : 'border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#131F24] text-[#3C3C3C] dark:text-slate-100'
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {checkpointAnswerState === 'wrong' && (
-                    <div className="mt-3 p-3 rounded-xl bg-[#FFDFE0] dark:bg-[#3A191B] text-xs font-bold text-[#D93636] dark:text-[#FF8A8A] flex items-center gap-2">
-                      <XCircle className="w-4 h-4 shrink-0" />
-                      <span>Not quite — check the textbook rule and try again.</span>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={selectedOption === null}
-                    onClick={handleCheckCheckpointAnswer}
-                    className="btn-3d btn-3d-blue w-full h-12 rounded-2xl font-display font-bold text-sm mt-5 cursor-pointer"
-                  >
-                    Check Answer
-                  </button>
-                </div>
-              ) : (
-                <div className="text-center py-2">
-                  <motion.div
-                    initial={{scale: 0.5, opacity: 0}}
-                    animate={{scale: 1, opacity: 1}}
-                    transition={{type: 'spring', stiffness: 240, damping: 16}}
-                    className="flex justify-center my-3"
-                  >
-                    <PipMascot mood="cheering" size={136} />
-                  </motion.div>
-
-                  <h3 className="font-display font-bold text-2xl text-[#3C3C3C] dark:text-white mt-1">
-                    Textbook Check Complete!
-                  </h3>
-                  <p className="text-xs font-semibold text-[#555555] dark:text-slate-300 mt-2 leading-relaxed">
-                    {checkpointModal.question.explanation}
-                  </p>
-                  <div className="inline-flex items-center gap-3 mt-4 px-4 py-2 rounded-2xl bg-[#E8F9DD] dark:bg-[#1A2E1A] border-2 border-[#58CC02]">
-                    <span className="font-display font-bold text-base text-[#46A302] dark:text-[#89E219]">
-                      +35 XP
-                    </span>
-                    <span className="text-[#AFAFAF]">·</span>
-                    <span className="font-display font-bold text-base text-[#1899D6] dark:text-[#5FD0FF]">
-                      +20 Gems
-                    </span>
+              <motion.div
+                initial={{scale: 0.9, opacity: 0, y: 24}}
+                animate={{scale: 1, opacity: 1, y: 0}}
+                exit={{scale: 0.92, opacity: 0, y: 24}}
+                transition={{type: 'spring', stiffness: 300, damping: 24}}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-lg bg-white dark:bg-[#1B2B32] rounded-3xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto"
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="inline-flex items-center gap-2 font-display font-bold text-lg text-[#1899D6] dark:text-[#5FD0FF]">
+                    <ClipboardCheck className="w-5 h-5 shrink-0" />
+                    <span>{checkpointModal.label}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setCheckpointModal(null)}
-                    className="btn-3d btn-3d-green w-full h-12 rounded-2xl font-display font-bold text-sm mt-5 cursor-pointer"
+                    className="w-9 h-9 rounded-xl hover:bg-[#F7F7F7] dark:hover:bg-[#24363F] flex items-center justify-center text-[#777777] cursor-pointer"
                   >
-                    Continue Roadmap
+                    <X className="w-5 h-5" />
                   </button>
                 </div>
-              )}
+
+                {/* Exam progress bar */}
+                <div className="mb-4">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-[#777777] dark:text-slate-400 mb-1.5 tabular-nums">
+                    <span>
+                      {finalDone
+                        ? 'Exam Finished'
+                        : `Question ${finalIdx + 1} of ${totalQ}`}
+                    </span>
+                    <span>Score: {scoreCount}/{finalRecords.length}</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-[#E5E5E5] dark:bg-[#24363F] overflow-hidden">
+                    <div
+                      className="h-full bg-[#58CC02] rounded-full transition-all duration-300"
+                      style={{width: `${Math.max(4, progressPct)}%`}}
+                    />
+                  </div>
+                </div>
+
+                {!finalDone && currentQ ? (
+                  <div>
+                    <p className="text-[11px] font-bold text-[#1899D6] dark:text-[#5FD0FF] mb-2">
+                      {currentQ.sourceLabel}
+                    </p>
+                    <h3 className="font-display font-bold text-lg text-[#3C3C3C] dark:text-white leading-snug mb-4">
+                      {currentQ.prompt}
+                    </h3>
+                    <div className="flex flex-col gap-2.5">
+                      {currentQ.options.map((opt, idx) => {
+                        const picked = selectedOption === idx;
+                        const isCorrectOpt = idx === currentQ.correctIndex;
+                        let styleCls =
+                          'border-[#E5E5E5] dark:border-[#2F4651] bg-white dark:bg-[#131F24] text-[#3C3C3C] dark:text-slate-100';
+                        if (finalChecked) {
+                          if (isCorrectOpt) {
+                            styleCls =
+                              'border-[#58CC02] bg-[#E8F9DD] dark:bg-[#1A2E1A] text-[#2F6A00] dark:text-[#9EF060]';
+                          } else if (picked) {
+                            styleCls =
+                              'border-[#FF4B4B] bg-[#FFDFE0] dark:bg-[#3A191B] text-[#B91C1C] dark:text-[#FF8A8A]';
+                          }
+                        } else if (picked) {
+                          styleCls =
+                            'border-[#1CB0F6] bg-[#E6F7FF] dark:bg-[#152E3A] text-[#0B5D86] dark:text-[#7DD3FC] shadow-[0_3px_0_#1899D6]';
+                        }
+
+                        return (
+                          <button
+                            key={`${currentQ.id}-${idx}`}
+                            type="button"
+                            disabled={finalChecked}
+                            onClick={() => setSelectedOption(idx)}
+                            className={`btn-3d p-3.5 rounded-2xl border-2 text-left text-sm font-bold flex items-start gap-2.5 cursor-pointer ${styleCls}`}
+                          >
+                            <span className="w-6 h-6 rounded-lg bg-black/5 dark:bg-white/10 text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+                              {String.fromCharCode(65 + idx)}
+                            </span>
+                            <span className="leading-snug">{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {finalChecked && (
+                      <div
+                        className={`mt-4 p-3.5 rounded-2xl border-2 text-xs font-semibold leading-relaxed ${
+                          selectedOption === currentQ.correctIndex
+                            ? 'bg-[#E8F9DD] dark:bg-[#1A2E1A] border-[#89E219] text-[#2F6A00] dark:text-[#B9F287]'
+                            : 'bg-[#FFDFE0] dark:bg-[#3A191B] border-[#FF9E9E] text-[#A62828] dark:text-[#FFC4C4]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-extrabold mb-1">
+                          {selectedOption === currentQ.correctIndex ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <XCircle className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>
+                            {selectedOption === currentQ.correctIndex
+                              ? 'Correct!'
+                              : `Right answer: ${currentQ.options[currentQ.correctIndex]}`}
+                          </span>
+                        </div>
+                        <p>{currentQ.explanation}</p>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedOption === null && !finalChecked}
+                      onClick={finalChecked ? handleAdvanceFinalQuestion : handleCheckCheckpointAnswer}
+                      className={`btn-3d w-full h-12 rounded-2xl font-display font-bold text-sm mt-5 cursor-pointer ${
+                        finalChecked ? 'btn-3d-green' : 'btn-3d-blue'
+                      }`}
+                    >
+                      {!finalChecked
+                        ? 'Check Answer'
+                        : finalIdx + 1 >= totalQ
+                          ? 'See Final Score'
+                          : `Next Question (${finalIdx + 2}/${totalQ})`}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-center py-2">
+                    <div className="flex justify-center my-2">
+                      <PipMascot mood={passed ? 'cheering' : 'thinking'} size={120} />
+                    </div>
+                    <h3 className="font-display font-bold text-2xl text-[#3C3C3C] dark:text-white">
+                      {passed ? 'Unit Final Passed!' : 'Almost There — Try Again!'}
+                    </h3>
+                    <p className="text-sm font-bold text-[#777777] dark:text-slate-300 mt-1 tabular-nums">
+                      You scored {scoreCount} out of {totalQ} ({scorePct}%) · Pass mark: 70%
+                    </p>
+
+                    {passed && (
+                      <div className="inline-flex items-center gap-3 mt-3 px-4 py-2 rounded-2xl bg-[#E8F9DD] dark:bg-[#1A2E1A] border-2 border-[#58CC02]">
+                        <span className="font-display font-bold text-base text-[#46A302] dark:text-[#89E219]">
+                          +60 XP
+                        </span>
+                        <span className="text-[#AFAFAF]">·</span>
+                        <span className="font-display font-bold text-base text-[#1899D6] dark:text-[#5FD0FF]">
+                          +30 Gems
+                        </span>
+                      </div>
+                    )}
+
+                    {missed.length > 0 && (
+                      <div className="mt-5 text-left space-y-2 max-h-52 overflow-y-auto pr-1">
+                        <div className="text-xs font-extrabold uppercase tracking-wide text-[#777777] dark:text-slate-400">
+                          Review missed questions ({missed.length})
+                        </div>
+                        {missed.map((m) => (
+                          <div
+                            key={m.question.id}
+                            className="p-3 rounded-2xl bg-[#FFF5F5] dark:bg-[#2B1719] border border-[#FECACA] dark:border-[#7F1D1D] text-xs"
+                          >
+                            <div className="font-bold text-[#3C3C3C] dark:text-white">
+                              {m.question.prompt}
+                            </div>
+                            <div className="font-bold text-[#15803D] dark:text-[#86EFAC] mt-1">
+                              Answer: {m.question.options[m.question.correctIndex]}
+                            </div>
+                            <div className="text-[#6B7280] dark:text-slate-300 mt-0.5">
+                              {m.question.explanation}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2.5 mt-5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFinalIdx(0);
+                          setSelectedOption(null);
+                          setFinalChecked(false);
+                          setFinalRecords([]);
+                          setFinalDone(false);
+                        }}
+                        className="btn-3d btn-3d-white h-11 rounded-2xl font-display font-bold text-sm cursor-pointer"
+                      >
+                        Retake Exam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCheckpointModal(null)}
+                        className="btn-3d btn-3d-green h-11 rounded-2xl font-display font-bold text-sm cursor-pointer"
+                      >
+                        Back to Map
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
+          );
+        })()}
       </AnimatePresence>
 
       {/* Unit Guidebook Modal */}

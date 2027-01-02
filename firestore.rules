@@ -61,7 +61,7 @@ service cloud.firestore {
         data.soundEnabled is bool &&
         data.theme in ['light', 'dark'] &&
         data.activeCourseId is string && data.activeCourseId.size() <= 32 &&
-        isBoundedStringList(data.completedLessonIds, 150) &&
+        isBoundedStringList(data.completedLessonIds, 600) &&
         data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
         data.weeklyXp is number && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
         data.xpToday is number && data.xpToday >= 0 && data.xpToday <= 100000 &&
@@ -205,12 +205,48 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isSafeImageDataUrl(val) {
+      return val is string && (
+        val == '' || (
+          val.size() <= 365000 && (
+            (val.size() >= 24 && val[0:23] == 'data:image/jpeg;base64,') ||
+            (val.size() >= 23 && val[0:22] == 'data:image/jpg;base64,') ||
+            (val.size() >= 23 && val[0:22] == 'data:image/png;base64,') ||
+            (val.size() >= 24 && val[0:23] == 'data:image/webp;base64,')
+          )
+        )
+      );
+    }
+
+    function isSafeAttachmentDataUrl(val) {
+      return val is string && (
+        val == '' || (
+          val.size() <= 525000 && (
+            (val.size() >= 24 && val[0:23] == 'data:image/jpeg;base64,') ||
+            (val.size() >= 23 && val[0:22] == 'data:image/jpg;base64,') ||
+            (val.size() >= 23 && val[0:22] == 'data:image/png;base64,') ||
+            (val.size() >= 24 && val[0:23] == 'data:image/webp;base64,') ||
+            (val.size() >= 29 && val[0:28] == 'data:application/pdf;base64,') ||
+            (val.size() >= 24 && val[0:23] == 'data:text/plain;base64,') ||
+            (val.size() >= 22 && val[0:21] == 'data:text/csv;base64,') ||
+            (val.size() >= 27 && val[0:26] == 'data:text/markdown;base64,') ||
+            (val.size() >= 32 && val[0:31] == 'data:application/msword;base64,') ||
+            (val.size() >= 85 && val[0:84] == 'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,')
+          )
+        )
+      );
+    }
+
     function isValidChatMessage(data, expectedMsgId) {
-      let keys = [
+      let requiredKeys = [
         'messageId', 'senderId', 'senderName', 'senderUsername', 'senderAvatarId',
         'type', 'text', 'gameKind', 'gameGrade', 'gameSubject', 'gameScore', 'createdAt'
       ];
-      return data.keys().hasAll(keys) && data.keys().hasOnly(keys) &&
+      let allowedKeys = [
+        'messageId', 'senderId', 'senderName', 'senderUsername', 'senderAvatarId',
+        'type', 'text', 'gameKind', 'gameGrade', 'gameSubject', 'gameScore', 'createdAtMs', 'createdAt'
+      ];
+      return data.keys().hasAll(requiredKeys) && data.keys().hasOnly(allowedKeys) &&
         data.messageId is string && data.messageId == expectedMsgId && isValidId(data.messageId) &&
         data.senderId is string && isValidId(data.senderId) &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
@@ -222,16 +258,30 @@ service cloud.firestore {
         data.gameGrade in [9, 10, 11, 12] &&
         data.gameSubject is string && data.gameSubject.size() <= 40 &&
         data.gameScore is number && data.gameScore >= 0 && data.gameScore <= 10000 &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
         data.createdAt is timestamp;
     }
 
+    function isValidReadReceipt(data, expectedUid) {
+      let keys = ['userId', 'lastReadAtMs', 'updatedAt'];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys) &&
+        data.userId is string && data.userId == expectedUid && isValidId(data.userId) &&
+        data.lastReadAtMs is number && data.lastReadAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidFeedPost(data, expectedPostId) {
-      let keys = [
+      let requiredKeys = [
         'postId', 'authorId', 'author', 'handle', 'school', 'grade', 'avatarId',
         'category', 'subjectTag', 'title', 'content', 'flashcardBack', 'cheers',
         'createdAt', 'updatedAt'
       ];
-      return data.keys().hasAll(keys) && data.keys().hasOnly(keys) &&
+      let allowedKeys = [
+        'postId', 'authorId', 'author', 'handle', 'school', 'grade', 'avatarId',
+        'category', 'subjectTag', 'title', 'content', 'flashcardBack', 'imageDataUrl', 'cheers',
+        'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(requiredKeys) && data.keys().hasOnly(allowedKeys) &&
         data.postId is string && data.postId == expectedPostId && isValidId(data.postId) &&
         data.authorId is string && isValidId(data.authorId) &&
         data.author is string && data.author.size() >= 1 && data.author.size() <= 60 &&
@@ -244,7 +294,37 @@ service cloud.firestore {
         data.title is string && data.title.size() <= 100 &&
         data.content is string && data.content.size() >= 2 && data.content.size() <= 600 &&
         data.flashcardBack is string && data.flashcardBack.size() <= 400 &&
+        (!('imageDataUrl' in data) || isSafeImageDataUrl(data.imageDataUrl)) &&
         data.cheers is number && data.cheers >= 0 && data.cheers <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyNote(data, expectedNoteId, expectedVis) {
+      let keys = [
+        'noteId', 'visibility', 'authorId', 'authorName', 'authorUsername', 'authorAvatarId',
+        'folderName', 'subject', 'title', 'body', 'imageDataUrl',
+        'attachmentName', 'attachmentMime', 'attachmentSize', 'attachmentDataUrl',
+        'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys) &&
+        data.noteId is string && data.noteId == expectedNoteId && isValidId(data.noteId) &&
+        data.visibility is string && data.visibility == expectedVis &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+        data.authorUsername is string && data.authorUsername.size() >= 3 && data.authorUsername.size() <= 24 &&
+        data.authorAvatarId is string && data.authorAvatarId.size() >= 1 && data.authorAvatarId.size() <= 32 &&
+        data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 48 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 36 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 90 &&
+        data.body is string && data.body.size() <= 6000 &&
+        isSafeImageDataUrl(data.imageDataUrl) &&
+        data.attachmentName is string && data.attachmentName.size() <= 90 &&
+        data.attachmentMime is string && data.attachmentMime.size() <= 100 &&
+        data.attachmentSize is number && data.attachmentSize >= 0 && data.attachmentSize <= 600000 &&
+        isSafeAttachmentDataUrl(data.attachmentDataUrl) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -356,6 +436,31 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+
+      match /privateNotes/{noteId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isOwner(userId) &&
+          isValidId(noteId) &&
+          isValidStudyNote(incoming(), noteId, 'private') &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isOwner(userId) &&
+          isValidId(noteId) &&
+          existing().authorId == request.auth.uid &&
+          isValidStudyNote(incoming(), noteId, 'private') &&
+          incoming().noteId == existing().noteId &&
+          incoming().visibility == existing().visibility &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAtMs == existing().createdAtMs &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(noteId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     match /publicProfiles/{userId} {
@@ -471,6 +576,16 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /groupMessages/{groupId}/receipts/{userId} {
+      allow get, list: if isGroupMember(groupId);
+      allow create, update: if isVerified() &&
+        isOwner(userId) &&
+        isGroupMember(groupId) &&
+        isValidReadReceipt(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /conversations/{convId} {
       // Allow get when doc does not yet exist so client can safely check before creating a DM thread
       allow get: if isSignedIn() && (resource == null || request.auth.uid in existing().participantIds);
@@ -481,7 +596,7 @@ service cloud.firestore {
         request.auth.uid in incoming().participantIds &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isSignedIn() &&
+      allow update: if isVerified() &&
         isValidCompositeId(convId) &&
         request.auth.uid in existing().participantIds &&
         isValidConversation(incoming(), convId) &&
@@ -502,6 +617,16 @@ service cloud.firestore {
         incoming().senderId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /conversations/{convId}/receipts/{userId} {
+      allow get, list: if isConvParticipant(convId);
+      allow create, update: if isVerified() &&
+        isOwner(userId) &&
+        isConvParticipant(convId) &&
+        isValidReadReceipt(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     match /paymentRequests/{requestId} {
@@ -554,10 +679,11 @@ service cloud.firestore {
         isValidId(postId) &&
         isValidFeedPost(incoming(), postId) &&
         incoming().authorId == request.auth.uid &&
+        (incoming().category != 'news' || isAdmin()) &&
         incoming().cheers == 0 &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isSignedIn() &&
+      allow update: if isVerified() &&
         isValidId(postId) &&
         isValidFeedPost(incoming(), postId) &&
         incoming().postId == existing().postId &&
@@ -566,6 +692,27 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['cheers', 'updatedAt']) &&
         (incoming().cheers == existing().cheers + 1 || incoming().cheers == existing().cheers - 1);
+      allow delete: if isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    match /sharedNotes/{noteId} {
+      allow get, list: if isSignedIn();
+      allow create: if isVerified() &&
+        isValidId(noteId) &&
+        isValidStudyNote(incoming(), noteId, 'public') &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(noteId) &&
+        existing().authorId == request.auth.uid &&
+        isValidStudyNote(incoming(), noteId, 'public') &&
+        incoming().noteId == existing().noteId &&
+        incoming().visibility == existing().visibility &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
       allow delete: if isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
     }
 

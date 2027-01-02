@@ -580,13 +580,19 @@ export function AuthOnboarding({
                     void isUsernameAvailable(clean, null)
                       .then((free) => {
                         if (!free) {
-                          setLocalError(`@${clean} is already taken by another student. Please choose a different username.`);
+                          setLocalError(
+                            `This username (@${clean}) already exists — please change your username and pick a unique one.`,
+                          );
                           return;
                         }
                         setLocalError('');
                         setStage('signup');
                       })
-                      .catch(() => setStage('signup'));
+                      .catch(() => {
+                        setLocalError(
+                          'Could not verify username availability right now. Please check your connection and try again.',
+                        );
+                      });
                   }}
                   className="btn-3d btn-3d-green px-10 h-13 rounded-2xl font-display font-bold text-base cursor-pointer w-full sm:w-auto"
                 >

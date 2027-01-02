@@ -6,6 +6,7 @@ import {GRADE_9_GEOGRAPHY_TEXTBOOK} from './grade9GeographyTextbook';
 import {GRADE_9_HISTORY_TEXTBOOK} from './grade9HistoryTextbook';
 import {GRADE_9_MATH_TEXTBOOK} from './grade9MathTextbook';
 import {GRADE_9_PHYSICS_TEXTBOOK} from './grade9PhysicsTextbook';
+import {enrichCourse} from './lessonEnricher';
 
 // Only include the 7 Grade 9 subjects whose official MoE textbooks were uploaded.
 export const COURSES: Course[] = [
@@ -16,7 +17,9 @@ export const COURSES: Course[] = [
   GRADE_9_HISTORY_TEXTBOOK,
   GRADE_9_MATH_TEXTBOOK,
   GRADE_9_PHYSICS_TEXTBOOK,
-].sort((a, b) => a.grade - b.grade || a.subject.localeCompare(b.subject));
+]
+  .map(enrichCourse)
+  .sort((a, b) => a.grade - b.grade || a.subject.localeCompare(b.subject));
 
 export function getCourseById(id: string): Course {
   return COURSES.find((c) => c.id === id) ?? COURSES[0];

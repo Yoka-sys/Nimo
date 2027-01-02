@@ -9,6 +9,7 @@ import {ExamRoomView} from './components/ExamRoomView';
 import {LessonPlayer} from './components/LessonPlayer';
 import {MistakeReviewModal} from './components/MistakeReviewModal';
 import {NotesView} from './components/NotesView';
+import {NotificationPromptBanner} from './components/NotificationPromptBanner';
 import {OwnerStudioModal} from './components/OwnerStudioModal';
 import {PlusView} from './components/PlusView';
 import {ProfileView} from './components/ProfileView';
@@ -23,6 +24,7 @@ import {
   fetchCustomCourses,
   fetchCustomExams,
   fetchLiveFeedPosts,
+  subscribeLatestFeedPost,
 } from './lib/communitySync';
 import {ADMIN_EMAIL, auth, clearDriveAccessToken, googleProvider} from './lib/firebase';
 import {
@@ -35,9 +37,11 @@ import {
   ensureUniqueUsernameForUser,
   fetchDiscoverableStudents,
   fetchMyFollows,
+  fetchStudyGroups,
   followUser,
   PublicProfile,
   publishPublicProfile,
+  subscribeLatestGroupMessage,
   subscribeUserConversations,
   unfollowUser,
 } from './lib/socialSync';
@@ -55,7 +59,15 @@ import {
 } from './types';
 import {applyAppIcon, loadIconPreference, resolveMoodIcon} from './utils/appIcon';
 import {mergeCoursesById} from './utils/merge';
-import {loadDmNotifyEnabled, showFriendMessageNotification} from './utils/notifications';
+import {
+  getMessageNotificationPermission,
+  isNotifyPromptDismissed,
+  loadNotificationPrefs,
+  requestMessageNotificationPermission,
+  setNotifyPromptDismissed,
+  showFriendMessageNotification,
+  showNimoNotification,
+} from './utils/notifications';
 import {playFeedbackSound} from './utils/sounds';
 import {
   applyDailyRollover,
@@ -86,6 +98,12 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [showNotifyPrompt, setShowNotifyPrompt] = useState(false);
+  const [liveAlertBanner, setLiveAlertBanner] = useState<{
+    title: string;
+    body: string;
+    subTab: 'feed' | 'chat' | 'groups';
+  } | null>(null);
   const [customMedia, setCustomMedia] = useState<CustomProfileMedia>(() =>
     loadCustomMedia(null),
   );
@@ -342,7 +360,42 @@ export default function App() {
     void loadSocialDirectory(firebaseUser.uid);
   }, [authReady, firebaseUser, activeTab]);
 
-  // Real phone / OS notification bar alerts for incoming friend DMs
+  const activeTabRef = useRef(activeTab);
+  const socialSubTabRef = useRef(socialSubTab);
+  const lastFeedPostIdRef = useRef<string | null>(null);
+  const feedInitDoneRef = useRef(false);
+  const groupLastMsgMapRef = useRef<Map<string, string>>(new Map());
+  const alertTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    socialSubTabRef.current = socialSubTab;
+  }, [socialSubTab]);
+
+  const showInAppAlert = (title: string, body: string, subTab: 'feed' | 'chat' | 'groups') => {
+    setLiveAlertBanner({title, body, subTab});
+    if (alertTimerRef.current) window.clearTimeout(alertTimerRef.current);
+    alertTimerRef.current = window.setTimeout(() => setLiveAlertBanner(null), 5000);
+  };
+
+  // Gently prompt signed-in users for phone notifications once on entering the app
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setShowNotifyPrompt(false);
+      return;
+    }
+    const perm = getMessageNotificationPermission();
+    if (perm === 'default' && !isNotifyPromptDismissed(firebaseUser.uid)) {
+      const t = window.setTimeout(() => setShowNotifyPrompt(true), 1200);
+      return () => window.clearTimeout(t);
+    }
+    setShowNotifyPrompt(false);
+  }, [authReady, firebaseUser]);
+
+  // Real phone / OS notification bar alerts for incoming friend DMs (stale-closure fixed via refs)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const uid = firebaseUser.uid;
@@ -356,6 +409,7 @@ export default function App() {
         convInitDoneRef.current = true;
         return;
       }
+      const prefs = loadNotificationPrefs(uid);
       let unread = 0;
       for (const c of convs) {
         const prevMsg = seenConvMessagesRef.current.get(c.convId) ?? '';
@@ -363,21 +417,119 @@ export default function App() {
         seenConvMessagesRef.current.set(c.convId, currMsg);
         if (currMsg && currMsg !== prevMsg && c.lastSenderId && c.lastSenderId !== uid) {
           unread += 1;
-          if (loadDmNotifyEnabled(uid)) {
-            const sender = peersRef.current.find((p) => p.uid === c.lastSenderId);
+          const sender = peersRef.current.find((p) => p.uid === c.lastSenderId);
+          const senderName = sender?.name || 'Your friend';
+          if (prefs.dm) {
             void showFriendMessageNotification({
-              senderName: sender?.name || 'Your friend',
+              senderName,
               body: currMsg,
               tag: c.convId,
             });
           }
+          if (!(activeTabRef.current === 'social' && socialSubTabRef.current === 'chat')) {
+            showInAppAlert(`${senderName} messaged you`, currMsg, 'chat');
+          }
         }
       }
-      if (unread > 0 && !(activeTab === 'social' && socialSubTab === 'chat')) {
+      if (
+        unread > 0 &&
+        !(activeTabRef.current === 'social' && socialSubTabRef.current === 'chat')
+      ) {
         setSocialUnreadCount((prev) => prev + unread);
       }
     });
     return () => unsub();
+  }, [authReady, firebaseUser]);
+
+  // Real phone / OS notifications for new Community Feed posts & Official Updates
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    feedInitDoneRef.current = false;
+    lastFeedPostIdRef.current = null;
+    const unsub = subscribeLatestFeedPost((post) => {
+      if (!feedInitDoneRef.current) {
+        lastFeedPostIdRef.current = post?.id ?? null;
+        feedInitDoneRef.current = true;
+        return;
+      }
+      if (!post || post.id === lastFeedPostIdRef.current) return;
+      lastFeedPostIdRef.current = post.id;
+      if (post.authorId === uid) return;
+
+      const prefs = loadNotificationPrefs(uid);
+      const isNews = post.category === 'news';
+      const title = isNews ? 'New Nimo Update' : `New post from ${post.author}`;
+      const body = post.title || post.content || 'Tap to view in the Community Feed.';
+      if ((isNews && prefs.updates) || (!isNews && prefs.feed)) {
+        void showNimoNotification({
+          title,
+          body,
+          tag: `feed-${post.id}`,
+          url: '/?tab=social&sub=feed',
+        });
+      }
+      if (!(activeTabRef.current === 'social' && socialSubTabRef.current === 'feed')) {
+        showInAppAlert(title, body, 'feed');
+        setSocialUnreadCount((prev) => prev + 1);
+      }
+    });
+    return () => unsub();
+  }, [authReady, firebaseUser]);
+
+  // Real phone / OS notifications for new messages in up to 5 joined study groups
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    let cancelled = false;
+    const unsubs: (() => void)[] = [];
+    groupLastMsgMapRef.current.clear();
+
+    void fetchStudyGroups(uid)
+      .then((allGroups) => {
+        if (cancelled) return;
+        const joined = allGroups
+          .filter((g) => g.memberIds.includes(uid) && !g.groupId.startsWith('demo-grp-'))
+          .slice(0, 5);
+        for (const grp of joined) {
+          let initialized = false;
+          const unsub = subscribeLatestGroupMessage(grp.groupId, (msg) => {
+            if (!initialized) {
+              groupLastMsgMapRef.current.set(grp.groupId, msg?.messageId ?? '');
+              initialized = true;
+              return;
+            }
+            if (!msg) return;
+            const prevId = groupLastMsgMapRef.current.get(grp.groupId) ?? '';
+            if (msg.messageId === prevId) return;
+            groupLastMsgMapRef.current.set(grp.groupId, msg.messageId);
+            if (msg.senderId === uid) return;
+
+            const prefs = loadNotificationPrefs(uid);
+            const title = `${grp.name}`;
+            const body = `${msg.senderName}: ${msg.text}`;
+            if (prefs.groups) {
+              void showNimoNotification({
+                title,
+                body,
+                tag: `grp-${grp.groupId}`,
+                url: '/?tab=social&sub=groups',
+              });
+            }
+            if (!(activeTabRef.current === 'social' && socialSubTabRef.current === 'groups')) {
+              showInAppAlert(title, body, 'groups');
+              setSocialUnreadCount((prev) => prev + 1);
+            }
+          });
+          unsubs.push(unsub);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      for (const u of unsubs) u();
+    };
   }, [authReady, firebaseUser]);
 
   const isAdmin =
@@ -788,6 +940,7 @@ export default function App() {
                 state={state}
                 customCourses={customCourses}
                 onGoPlus={() => navigateToTab('plus')}
+                onOpenPublicProfile={(profile) => setViewedProfile(profile)}
                 onPracticeLesson={(courseId, lesson, unit) => {
                   playFeedbackSound('tap', state.profile.soundEnabled);
                   setState((prev) => ({...prev, activeCourseId: courseId}));
@@ -1020,6 +1173,54 @@ export default function App() {
         }}
         onSelectProfile={(profile) => setViewedProfile(profile)}
       />
+
+      {/* Entry Phone Notification Permission Prompt */}
+      <NotificationPromptBanner
+        open={showNotifyPrompt}
+        onAllow={async () => {
+          setShowNotifyPrompt(false);
+          setNotifyPromptDismissed(state.uid, true);
+          const perm = await requestMessageNotificationPermission();
+          if (perm === 'granted') {
+            void showNimoNotification({
+              title: 'Phone alerts enabled!',
+              body: 'You will get alerts for chats, group messages, feed posts, and updates.',
+              tag: 'welcome-alerts',
+            });
+          }
+        }}
+        onDismiss={() => {
+          setShowNotifyPrompt(false);
+          setNotifyPromptDismissed(state.uid, true);
+        }}
+      />
+
+      {/* Live In-App Alert Banner for incoming DMs, Group Messages, Feed & Updates */}
+      <AnimatePresence>
+        {liveAlertBanner && (
+          <motion.button
+            type="button"
+            initial={{opacity: 0, y: -20}}
+            animate={{opacity: 1, y: 0}}
+            exit={{opacity: 0, y: -20}}
+            onClick={() => {
+              const targetSub = liveAlertBanner.subTab;
+              setLiveAlertBanner(null);
+              setSocialSubTab(targetSub);
+              setSocialUnreadCount(0);
+              navigateToTab('social');
+            }}
+            className="fixed top-4 right-4 left-4 sm:left-auto sm:w-80 z-[65] rounded-2xl border-2 border-[#1CB0F6] bg-white dark:bg-[#1B2B32] shadow-xl p-3.5 text-left cursor-pointer"
+          >
+            <div className="text-xs font-extrabold text-[#1899D6] dark:text-[#5FD0FF] truncate">
+              {liveAlertBanner.title}
+            </div>
+            <div className="text-xs font-semibold text-[#3C3C3C] dark:text-slate-200 line-clamp-2 mt-0.5">
+              {liveAlertBanner.body}
+            </div>
+          </motion.button>
+        )}
+      </AnimatePresence>
     </>
   );
 }

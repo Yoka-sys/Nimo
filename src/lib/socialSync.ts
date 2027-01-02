@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -67,7 +68,14 @@ export interface ChatMessage {
   gameGrade: GradeLevel;
   gameSubject: string;
   gameScore: number;
-  createdAt?: unknown;
+  createdAt?: {toMillis?: () => number} | unknown;
+  createdAtMs?: number;
+}
+
+export interface ReadReceipt {
+  userId: string;
+  lastReadAtMs: number;
+  updatedAt?: unknown;
 }
 
 export function getGradeFromCourseId(courseId: string): GradeLevel {
@@ -123,47 +131,49 @@ export async function claimUniqueUsername(
     throw new Error('Username must be 3–24 characters using only letters, numbers, or _');
   }
   const cleanOld = oldUsername ? sanitizeUsername(oldUsername).toLowerCase() : '';
-  const newRef = doc(db, 'usernames', cleanNew);
-  const existing = await getDoc(newRef);
-  if (existing.exists() && String(existing.data().uid) !== uid) {
-    throw new Error(`@${cleanNew} is already taken by another student. Please choose a different username.`);
-  }
 
-  // Also check legacy publicProfiles docs that might not have a usernames/ reservation yet
+  // Check legacy publicProfiles docs that might predate usernames/ reservations
   try {
     const pSnap = await getDocs(
       query(collection(db, 'publicProfiles'), where('username', '==', cleanNew), limit(5)),
     );
     const takenByOther = pSnap.docs.some((d) => String(d.data().uid || d.id) !== uid);
     if (takenByOther) {
-      throw new Error(`@${cleanNew} is already taken by another student. Please choose a different username.`);
+      throw new Error(
+        `This username (@${cleanNew}) already exists — please change your username and pick a unique one.`,
+      );
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes('already taken')) {
+    if (err instanceof Error && err.message.includes('already exists')) {
       throw err;
     }
   }
 
-  const batch = writeBatch(db);
-  if (!existing.exists()) {
-    batch.set(newRef, {
-      uid,
-      username: cleanNew,
-      updatedAt: serverTimestamp(),
-    });
-  }
-  if (cleanOld && cleanOld !== cleanNew) {
-    try {
-      const oldRef = doc(db, 'usernames', cleanOld);
-      const oldSnap = await getDoc(oldRef);
-      if (oldSnap.exists() && String(oldSnap.data().uid) === uid) {
-        batch.delete(oldRef);
-      }
-    } catch {
-      // Ignore cleanup failure for legacy usernames
+  // Atomic transaction guarantees no two users can claim the same username at the same moment
+  const newRef = doc(db, 'usernames', cleanNew);
+  const oldRef = cleanOld && cleanOld !== cleanNew ? doc(db, 'usernames', cleanOld) : null;
+
+  await runTransaction(db, async (tx) => {
+    const existing = await tx.get(newRef);
+    if (existing.exists() && String(existing.data().uid) !== uid) {
+      throw new Error(
+        `This username (@${cleanNew}) already exists — please change your username and pick a unique one.`,
+      );
     }
-  }
-  await batch.commit();
+    const oldSnap = oldRef ? await tx.get(oldRef) : null;
+
+    if (!existing.exists()) {
+      tx.set(newRef, {
+        uid,
+        username: cleanNew,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (oldRef && oldSnap && oldSnap.exists() && String(oldSnap.data().uid) === uid) {
+      tx.delete(oldRef);
+    }
+  });
+
   return cleanNew;
 }
 
@@ -600,6 +610,7 @@ export async function sendChatMessage(
     gameGrade: input.gameGrade ?? getGradeFromCourseId(state.activeCourseId),
     gameSubject: (input.gameSubject ?? '').slice(0, 40),
     gameScore: Math.max(0, Math.min(10000, Math.round(input.gameScore ?? 0))),
+    createdAtMs: Date.now(),
     createdAt: serverTimestamp(),
   };
 
@@ -615,4 +626,82 @@ export async function sendChatMessage(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `${colPath}/${messageId}`);
   }
+}
+
+export function getMessageTimeMs(msg: ChatMessage): number {
+  if (typeof msg.createdAtMs === 'number' && msg.createdAtMs > 0) {
+    return msg.createdAtMs;
+  }
+  const ts = msg.createdAt as {toMillis?: () => number} | undefined;
+  if (ts && typeof ts.toMillis === 'function') {
+    return ts.toMillis();
+  }
+  const m = msg.messageId.match(/^msg_(\d+)_/);
+  return m ? Number(m[1]) : 0;
+}
+
+export async function markRoomRead(
+  kind: 'dm' | 'group',
+  roomId: string,
+  uid: string,
+  lastReadAtMs: number = Date.now(),
+): Promise<void> {
+  if (!roomId || !uid) return;
+  const colPath =
+    kind === 'group' ? `groupMessages/${roomId}/receipts` : `conversations/${roomId}/receipts`;
+  try {
+    await setDoc(doc(db, colPath, uid), {
+      userId: uid,
+      lastReadAtMs: Math.max(0, Math.round(lastReadAtMs)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking receipt update (don't crash chat view if offline)
+  }
+}
+
+export function subscribeRoomReceipts(
+  kind: 'dm' | 'group',
+  roomId: string,
+  onReceipts: (receipts: Record<string, ReadReceipt>) => void,
+): () => void {
+  const colPath =
+    kind === 'group' ? `groupMessages/${roomId}/receipts` : `conversations/${roomId}/receipts`;
+  const q = query(collection(db, colPath), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const map: Record<string, ReadReceipt> = {};
+      for (const d of snap.docs) {
+        const data = d.data() as ReadReceipt;
+        if (data?.userId) {
+          map[data.userId] = data;
+        }
+      }
+      onReceipts(map);
+    },
+    () => {
+      // Non-blocking receipt listener
+    },
+  );
+}
+
+export function subscribeLatestGroupMessage(
+  groupId: string,
+  onLatest: (msg: ChatMessage | null) => void,
+): () => void {
+  const q = query(
+    collection(db, `groupMessages/${groupId}/messages`),
+    orderBy('createdAt', 'desc'),
+    limit(1),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onLatest(snap.empty ? null : (snap.docs[0].data() as ChatMessage));
+    },
+    () => {
+      // Ignore permission/offline noise on background notification listener
+    },
+  );
 }

@@ -12,6 +12,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {AppState, Course, ExamSet, FeedPost, GradeLevel} from '../types';
+import {checkClientRateLimit, isSafeImageDataUrl} from '../utils/security';
 import {sanitizeUsername} from '../utils/storage';
 import {db, handleFirestoreError, OperationType} from './firebase';
 import {getGradeFromCourseId} from './socialSync';
@@ -29,6 +30,7 @@ export interface LiveFeedPostDoc {
   title: string;
   content: string;
   flashcardBack: string;
+  imageDataUrl?: string;
   cheers: number;
   createdAt?: {toMillis?: () => number};
   updatedAt?: {toMillis?: () => number};
@@ -93,6 +95,7 @@ export function mapLiveDocToFeedPost(docData: LiveFeedPostDoc): FeedPost & {
     title: docData.title || undefined,
     content: docData.content,
     flashcardBack: docData.flashcardBack || undefined,
+    imageDataUrl: isSafeImageDataUrl(docData.imageDataUrl) ? docData.imageDataUrl : undefined,
     cheers: docData.cheers,
     isLive: true,
   };
@@ -123,9 +126,15 @@ export async function createLiveFeedPost(
     title: string;
     content: string;
     flashcardBack?: string;
+    imageDataUrl?: string;
     grade?: GradeLevel;
   },
 ): Promise<FeedPost & {authorId: string; avatarId: string; isLive: boolean}> {
+  if (!checkClientRateLimit(`feed_post_${uid}`, 8, 60_000)) {
+    throw new Error('You are posting a bit too fast. Please wait a few seconds.');
+  }
+  const safeImage =
+    draft.imageDataUrl && isSafeImageDataUrl(draft.imageDataUrl) ? draft.imageDataUrl : '';
   const postId = `post_${Date.now()}_${uid.slice(0, 5)}`;
   const payload = {
     postId,
@@ -140,6 +149,7 @@ export async function createLiveFeedPost(
     title: draft.title.trim().slice(0, 100),
     content: draft.content.trim().slice(0, 600),
     flashcardBack: (draft.flashcardBack ?? '').trim().slice(0, 400),
+    imageDataUrl: safeImage,
     cheers: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -151,6 +161,27 @@ export async function createLiveFeedPost(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `feedPosts/${postId}`);
   }
+}
+
+export function subscribeLatestFeedPost(
+  onLatest: (post: (FeedPost & {authorId: string; avatarId: string; isLive: boolean}) | null) => void,
+): () => void {
+  const q = query(
+    collection(db, 'feedPosts'),
+    orderBy('createdAt', 'desc'),
+    limit(1),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onLatest(
+        snap.empty ? null : mapLiveDocToFeedPost(snap.docs[0].data() as LiveFeedPostDoc),
+      );
+    },
+    () => {
+      // Non-blocking background alert listener
+    },
+  );
 }
 
 export async function toggleLiveFeedCheer(
@@ -207,6 +238,9 @@ export async function addFeedComment(
 ): Promise<void> {
   const cleanText = text.trim().slice(0, 400);
   if (!cleanText) return;
+  if (!checkClientRateLimit(`feed_comment_${uid}`, 12, 60_000)) {
+    throw new Error('Slow down a little before posting another comment.');
+  }
   const commentId = `cmt_${Date.now()}_${uid.slice(0, 5)}`;
   const payload = {
     commentId,

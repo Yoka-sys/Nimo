@@ -6,14 +6,18 @@ import {
   BookOpenText,
   Calculator,
   Crown,
+  Download,
   Edit3,
   FileCheck2,
   FileText,
   Folder,
   FolderOpen,
   Globe,
+  ImagePlus,
   Lightbulb,
+  Loader2,
   Lock,
+  Paperclip,
   Play,
   Plus,
   Search,
@@ -23,7 +27,16 @@ import {
 } from 'lucide-react';
 import {DEMO_PUBLIC_NOTES, SeededPeerNote} from '../data/communitySeeds';
 import {COURSES} from '../data/curriculum';
-import {getGradeFromCourseId} from '../lib/socialSync';
+import {
+  StudyNoteDoc,
+  deletePrivateCloudNote,
+  deletePublicSharedNote,
+  fetchPrivateCloudNotes,
+  fetchPublicSharedNotes,
+  savePrivateCloudNote,
+  savePublicSharedNote,
+} from '../lib/notesSync';
+import {PublicProfile, getGradeFromCourseId} from '../lib/socialSync';
 import {
   AppState,
   ConceptStep,
@@ -33,6 +46,14 @@ import {
   Lesson,
 } from '../types';
 import {mergeCoursesById} from '../utils/merge';
+import {
+  compressImageFile,
+  formatBytes,
+  isSafeAttachmentDataUrl,
+  isSafeImageDataUrl,
+  readSafeNoteAttachment,
+  sanitizeFilename,
+} from '../utils/security';
 import {getSubscriptionStatus} from '../utils/storage';
 import {PlusBadge} from './PlusBadge';
 
@@ -40,6 +61,7 @@ interface NotesViewProps {
   state: AppState;
   customCourses?: Course[];
   onGoPlus?: () => void;
+  onOpenPublicProfile?: (profile: PublicProfile) => void;
   onPracticeLesson: (courseId: string, lesson: Lesson, unit: CurriculumUnit) => void;
 }
 
@@ -92,7 +114,18 @@ interface PeerNoteFile {
   peerNote: SeededPeerNote;
 }
 
-type PublicNoteFile = TextbookUnitFile | PeerNoteFile;
+interface UploadedPublicNoteFile {
+  kind: 'uploaded';
+  id: string;
+  folderId: string;
+  grade: GradeLevel;
+  subject: string;
+  fileName: string;
+  isFree: boolean;
+  doc: StudyNoteDoc;
+}
+
+type PublicNoteFile = TextbookUnitFile | PeerNoteFile | UploadedPublicNoteFile;
 
 interface PublicFolder {
   id: string;
@@ -111,9 +144,15 @@ interface PrivateNoteFile {
   title: string;
   body: string;
   updatedAt: string;
+  imageDataUrl?: string;
+  attachmentName?: string;
+  attachmentMime?: string;
+  attachmentSize?: number;
+  attachmentDataUrl?: string;
+  isCloud?: boolean;
 }
 
-const FREE_PRIVATE_NOTE_LIMIT = 2;
+const FREE_PRIVATE_NOTE_LIMIT = 5;
 const FREE_PEER_PUBLIC_LIMIT = 2;
 
 function loadSavedNoteIds(uid: string | null): string[] {
@@ -293,7 +332,7 @@ function buildPublicFolders(allCourses: Course[]): PublicFolder[] {
     }
   }
 
-  // Classmate Shared Public Notes folder
+  // Classmate Shared Public Notes folder (live uploaded public notes + curated previews)
   const peerFiles: PeerNoteFile[] = DEMO_PUBLIC_NOTES.map((pn, idx) => ({
     kind: 'peer',
     id: `file-peer-${pn.id}`,
@@ -318,10 +357,34 @@ function buildPublicFolders(allCourses: Course[]): PublicFolder[] {
   return folders;
 }
 
+function mapCloudNoteToPrivate(d: StudyNoteDoc): PrivateNoteFile {
+  return {
+    id: d.noteId,
+    folderName: d.folderName || 'My Study Folder',
+    subject: d.subject || 'General',
+    title: d.title,
+    body: d.body,
+    updatedAt: new Date(d.updatedAtMs || Date.now()).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    }),
+    imageDataUrl: d.imageDataUrl && isSafeImageDataUrl(d.imageDataUrl) ? d.imageDataUrl : undefined,
+    attachmentName: d.attachmentName || undefined,
+    attachmentMime: d.attachmentMime || undefined,
+    attachmentSize: d.attachmentSize || undefined,
+    attachmentDataUrl:
+      d.attachmentDataUrl && isSafeAttachmentDataUrl(d.attachmentDataUrl)
+        ? d.attachmentDataUrl
+        : undefined,
+    isCloud: true,
+  };
+}
+
 export function NotesView({
   state,
   customCourses = [],
   onGoPlus,
+  onOpenPublicProfile,
   onPracticeLesson,
 }: NotesViewProps) {
   const [visibilityTab, setVisibilityTab] = useState<VisibilityTab>('public');
@@ -339,15 +402,26 @@ export function NotesView({
   const [privateNotes, setPrivateNotes] = useState<PrivateNoteFile[]>(() =>
     loadPrivateNotes(state.uid),
   );
+  const [publicUploadedNotes, setPublicUploadedNotes] = useState<StudyNoteDoc[]>([]);
 
-  // Private note modal states (text-only: strictly zero image or file uploads)
+  // Note composer modal (supports Public & Private notes + Photo & safe File uploads)
   const [activePrivateFile, setActivePrivateFile] = useState<PrivateNoteFile | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [draftVisibility, setDraftVisibility] = useState<'public' | 'private'>('private');
   const [draftFolder, setDraftFolder] = useState('My Study Folder');
   const [draftSubject, setDraftSubject] = useState('Physics');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftBody, setDraftBody] = useState('');
+  const [draftImageDataUrl, setDraftImageDataUrl] = useState('');
+  const [draftAttachment, setDraftAttachment] = useState<{
+    attachmentName: string;
+    attachmentMime: string;
+    attachmentSize: number;
+    attachmentDataUrl: string;
+  } | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
 
   // Plus unlock modal
   const [plusPromptReason, setPlusPromptReason] = useState<string | null>(null);
@@ -357,6 +431,32 @@ export function NotesView({
   useEffect(() => {
     setSavedIds(loadSavedNoteIds(state.uid));
     setPrivateNotes(loadPrivateNotes(state.uid));
+  }, [state.uid]);
+
+  // Load cloud Public Shared Notes & user's Private Cloud Notes when signed in
+  useEffect(() => {
+    if (!state.uid) return;
+    let cancelled = false;
+    void fetchPublicSharedNotes()
+      .then((docs) => {
+        if (!cancelled) setPublicUploadedNotes(docs);
+      })
+      .catch(() => {});
+    void fetchPrivateCloudNotes(state.uid)
+      .then((docs) => {
+        if (cancelled || docs.length === 0) return;
+        const mapped = docs.map(mapCloudNoteToPrivate);
+        setPrivateNotes((prev) => {
+          const seen = new Set(mapped.map((m) => m.id));
+          const merged = [...mapped, ...prev.filter((p) => !seen.has(p.id))];
+          savePrivateNotes(state.uid, merged);
+          return merged;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [state.uid]);
 
   useEffect(() => {
@@ -377,10 +477,28 @@ export function NotesView({
     ? gradeFilter
     : availableGrades[0] ?? 9;
 
-  const allPublicFolders = useMemo(
-    () => buildPublicFolders(allCourses),
-    [allCourses],
-  );
+  const allPublicFolders = useMemo(() => {
+    const base = buildPublicFolders(allCourses);
+    const uploadedFiles: UploadedPublicNoteFile[] = publicUploadedNotes.map((doc) => ({
+      kind: 'uploaded',
+      id: doc.noteId,
+      folderId: 'folder-community-public',
+      grade: getGradeFromCourseId(state.activeCourseId),
+      subject: doc.subject || 'General',
+      fileName: doc.title,
+      isFree: true,
+      doc,
+    }));
+    return base.map((folder) =>
+      folder.id === 'folder-community-public'
+        ? {
+            ...folder,
+            subtitle: `Shared by scholars + your uploads · ${uploadedFiles.length + folder.files.length} files`,
+            files: [...uploadedFiles, ...folder.files],
+          }
+        : folder,
+    );
+  }, [allCourses, publicUploadedNotes, state.activeCourseId]);
 
   const visiblePublicFolders = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -396,6 +514,11 @@ export function NotesView({
               file.peerNote.summary.toLowerCase().includes(q) ||
               (file.peerNote.formula ?? '').toLowerCase().includes(q)
             );
+          }
+          if (file.kind === 'uploaded') {
+            return `${file.doc.body} ${file.doc.authorName} ${file.doc.subject}`
+              .toLowerCase()
+              .includes(q);
           }
           return file.items.some((item) =>
             `${item.title} ${item.body} ${item.formula ?? ''}`.toLowerCase().includes(q),
@@ -445,65 +568,185 @@ export function NotesView({
     setActivePublicFile(file);
   };
 
-  const handleOpenCreatePrivate = () => {
-    if (!subStatus.active && privateNotes.length >= FREE_PRIVATE_NOTE_LIMIT) {
+  const handleOpenCreateNote = (defaultVis: 'public' | 'private') => {
+    if (defaultVis === 'private' && !subStatus.active && privateNotes.length >= FREE_PRIVATE_NOTE_LIMIT) {
       setPlusPromptReason(
-        `Free accounts include up to ${FREE_PRIVATE_NOTE_LIMIT} private note files. Upgrade to Nimo Plus to create unlimited private folders & text notes.`,
+        `Free accounts include up to ${FREE_PRIVATE_NOTE_LIMIT} private notes. Upgrade to Nimo Plus for unlimited private notes & uploads.`,
       );
       return;
     }
     setEditingNoteId(null);
+    setDraftVisibility(defaultVis);
     setDraftFolder(openPrivateFolder || 'My Study Folder');
     setDraftSubject('Physics');
     setDraftTitle('');
     setDraftBody('');
+    setDraftImageDataUrl('');
+    setDraftAttachment(null);
+    setDraftError(null);
     setComposerOpen(true);
   };
 
   const handleOpenEditPrivate = (note: PrivateNoteFile) => {
     setEditingNoteId(note.id);
+    setDraftVisibility('private');
     setDraftFolder(note.folderName);
     setDraftSubject(note.subject);
     setDraftTitle(note.title.replace(/\.note$/i, ''));
     setDraftBody(note.body);
+    setDraftImageDataUrl(note.imageDataUrl || '');
+    setDraftAttachment(
+      note.attachmentDataUrl && note.attachmentName
+        ? {
+            attachmentName: note.attachmentName,
+            attachmentMime: note.attachmentMime || 'application/octet-stream',
+            attachmentSize: note.attachmentSize || 0,
+            attachmentDataUrl: note.attachmentDataUrl,
+          }
+        : null,
+    );
+    setDraftError(null);
     setActivePrivateFile(null);
     setComposerOpen(true);
   };
 
-  const handleSavePrivateNote = () => {
+  const handlePickNotePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDraftError(null);
+    try {
+      const compressed = await compressImageFile(file, 960, 0.78);
+      setDraftImageDataUrl(compressed);
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : 'Could not load photo.');
+    }
+  };
+
+  const handlePickNoteFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDraftError(null);
+    try {
+      const encoded = await readSafeNoteAttachment(file);
+      setDraftAttachment(encoded);
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : 'Could not attach file.');
+    }
+  };
+
+  const handleSaveNote = async () => {
     const cleanTitle = draftTitle.trim();
     const cleanBody = draftBody.trim();
-    if (!cleanTitle || !cleanBody) return;
+    if (!cleanTitle || (!cleanBody && !draftImageDataUrl && !draftAttachment)) {
+      setDraftError('Add a title plus text, a photo, or a study file.');
+      return;
+    }
     const formattedTitle = cleanTitle.endsWith('.note') ? cleanTitle : `${cleanTitle}.note`;
     const folderName = draftFolder.trim() || 'My Study Folder';
     const subject = draftSubject.trim() || 'General';
     const timestamp = new Date().toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
 
-    setPrivateNotes((prev) => {
-      let next: PrivateNoteFile[];
-      if (editingNoteId) {
-        next = prev.map((n) =>
-          n.id === editingNoteId
-            ? {...n, folderName, subject, title: formattedTitle, body: cleanBody, updatedAt: timestamp}
-            : n,
-        );
-      } else {
-        const created: PrivateNoteFile = {
-          id: `priv-${Date.now()}`,
+    setSavingNote(true);
+    setDraftError(null);
+    try {
+      if (draftVisibility === 'public') {
+        if (!state.uid) {
+          setDraftError('Sign in to publish a public note for other students.');
+          return;
+        }
+        const saved = await savePublicSharedNote(state.uid, state, {
+          noteId: editingNoteId && publicUploadedNotes.some((n) => n.noteId === editingNoteId)
+            ? editingNoteId
+            : undefined,
+          visibility: 'public',
           folderName,
           subject,
           title: formattedTitle,
-          body: cleanBody,
-          updatedAt: timestamp,
-        };
-        next = [created, ...prev];
+          body: cleanBody || 'Shared study attachment.',
+          imageDataUrl: draftImageDataUrl || undefined,
+          attachmentName: draftAttachment?.attachmentName,
+          attachmentMime: draftAttachment?.attachmentMime,
+          attachmentSize: draftAttachment?.attachmentSize,
+          attachmentDataUrl: draftAttachment?.attachmentDataUrl,
+        });
+        setPublicUploadedNotes((prev) => [saved, ...prev.filter((p) => p.noteId !== saved.noteId)]);
+        setVisibilityTab('public');
+        setOpenPublicFolderId('folder-community-public');
+        setComposerOpen(false);
+        return;
       }
-      savePrivateNotes(state.uid, next);
-      return next;
-    });
 
-    setComposerOpen(false);
-    setOpenPrivateFolder(folderName);
+      // Private note (Firestore cloud sync when signed in + local cache fallback)
+      if (state.uid) {
+        const saved = await savePrivateCloudNote(state.uid, state, {
+          noteId: editingNoteId && editingNoteId.startsWith('pn_') ? editingNoteId : undefined,
+          visibility: 'private',
+          folderName,
+          subject,
+          title: formattedTitle,
+          body: cleanBody || 'Attached study file.',
+          imageDataUrl: draftImageDataUrl || undefined,
+          attachmentName: draftAttachment?.attachmentName,
+          attachmentMime: draftAttachment?.attachmentMime,
+          attachmentSize: draftAttachment?.attachmentSize,
+          attachmentDataUrl: draftAttachment?.attachmentDataUrl,
+        });
+        const mapped = mapCloudNoteToPrivate(saved);
+        setPrivateNotes((prev) => {
+          const next = [mapped, ...prev.filter((n) => n.id !== mapped.id && n.id !== editingNoteId)];
+          savePrivateNotes(state.uid, next);
+          return next;
+        });
+      } else {
+        setPrivateNotes((prev) => {
+          let next: PrivateNoteFile[];
+          if (editingNoteId) {
+            next = prev.map((n) =>
+              n.id === editingNoteId
+                ? {
+                    ...n,
+                    folderName,
+                    subject,
+                    title: formattedTitle,
+                    body: cleanBody || 'Attached study file.',
+                    updatedAt: timestamp,
+                    imageDataUrl: draftImageDataUrl || undefined,
+                    attachmentName: draftAttachment?.attachmentName,
+                    attachmentMime: draftAttachment?.attachmentMime,
+                    attachmentSize: draftAttachment?.attachmentSize,
+                    attachmentDataUrl: draftAttachment?.attachmentDataUrl,
+                  }
+                : n,
+            );
+          } else {
+            const created: PrivateNoteFile = {
+              id: `priv-${Date.now()}`,
+              folderName,
+              subject,
+              title: formattedTitle,
+              body: cleanBody || 'Attached study file.',
+              updatedAt: timestamp,
+              imageDataUrl: draftImageDataUrl || undefined,
+              attachmentName: draftAttachment?.attachmentName,
+              attachmentMime: draftAttachment?.attachmentMime,
+              attachmentSize: draftAttachment?.attachmentSize,
+              attachmentDataUrl: draftAttachment?.attachmentDataUrl,
+            };
+            next = [created, ...prev];
+          }
+          savePrivateNotes(state.uid, next);
+          return next;
+        });
+      }
+      setComposerOpen(false);
+      setOpenPrivateFolder(folderName);
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : 'Could not save note. Please try again.');
+    } finally {
+      setSavingNote(false);
+    }
   };
 
   const handleDeletePrivateNote = (noteId: string) => {
@@ -512,8 +755,21 @@ export function NotesView({
       savePrivateNotes(state.uid, next);
       return next;
     });
+    if (state.uid && noteId.startsWith('pn_')) {
+      void deletePrivateCloudNote(state.uid, noteId).catch(() => {});
+    }
     if (activePrivateFile?.id === noteId) {
       setActivePrivateFile(null);
+    }
+  };
+
+  const handleDeletePublicUploaded = async (noteId: string) => {
+    setPublicUploadedNotes((prev) => prev.filter((n) => n.noteId !== noteId));
+    setActivePublicFile(null);
+    try {
+      await deletePublicSharedNote(noteId);
+    } catch {
+      // Ignore if already removed
     }
   };
 
@@ -624,6 +880,14 @@ export function NotesView({
                   Grade {g}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => handleOpenCreateNote('public')}
+                className="ml-auto btn-3d btn-3d-blue px-3.5 h-9 rounded-xl font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Upload Public Note</span>
+              </button>
             </div>
           )}
 
@@ -685,7 +949,9 @@ export function NotesView({
                             <p className="text-xs font-semibold text-[#777777] dark:text-slate-400 mt-1 line-clamp-2">
                               {file.kind === 'textbook'
                                 ? file.subtitle
-                                : `${file.peerNote.authorName} (${file.peerNote.authorHandle}) · Grade ${file.peerNote.grade}`}
+                                : file.kind === 'uploaded'
+                                  ? `${file.doc.authorName} (@${file.doc.authorUsername}) · ${file.doc.subject}`
+                                  : `${file.peerNote.authorName} (${file.peerNote.authorHandle}) · Grade ${file.peerNote.grade}`}
                             </p>
                           </div>
                         </div>
@@ -704,6 +970,15 @@ export function NotesView({
                           <span>
                             {file.counts.important} Important · {file.counts.example} Examples ·{' '}
                             {file.counts.trick} Tricks
+                          </span>
+                        ) : file.kind === 'uploaded' ? (
+                          <span>
+                            {file.doc.imageDataUrl ? 'Photo · ' : ''}
+                            {file.doc.attachmentName ? 'File · ' : ''}
+                            {new Date(file.doc.updatedAtMs).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
                           </span>
                         ) : (
                           <span>{file.peerNote.updatedLabel}</span>
@@ -776,20 +1051,20 @@ export function NotesView({
         </div>
       )}
 
-      {/* ==================== PRIVATE NOTES (TEXT-ONLY FOLDERS -> FILES) ==================== */}
+      {/* ==================== PRIVATE NOTES (TEXT, PHOTOS & FILES) ==================== */}
       {visibilityTab === 'private' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#E5E5E5] dark:border-[#2F4651] bg-[#FAFAFA] dark:bg-[#1B2B32] px-4 py-3">
             <div className="text-xs font-semibold text-[#555555] dark:text-slate-300">
-              Private text-only study files saved to your account. No image or file uploads allowed here.
+              Private study notes with photos & files (PDF, TXT, DOC, images) saved just for you.
             </div>
             <button
               type="button"
-              onClick={handleOpenCreatePrivate}
+              onClick={() => handleOpenCreateNote('private')}
               className="btn-3d btn-3d-green px-4 h-10 rounded-xl font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
             >
               <Plus className="w-4 h-4" />
-              <span>New Text Note</span>
+              <span>Upload Private Note</span>
             </button>
           </div>
 
@@ -850,7 +1125,7 @@ export function NotesView({
                 No private folders yet
               </h2>
               <p className="text-sm font-semibold text-[#777777] dark:text-slate-400 mt-1">
-                Create your first text-only note file to organize formulas and class summaries.
+                Create a note or upload a photo / PDF study file to keep organized.
               </p>
             </div>
           ) : (
@@ -879,7 +1154,7 @@ export function NotesView({
                     </p>
                   </div>
                   <div className="pt-3 border-t border-[#F0F0F0] dark:border-[#24363F] flex items-center justify-between text-xs font-bold text-[#2F7D00] dark:text-[#89E219]">
-                    <span>Text-only</span>
+                    <span>Notes & Files</span>
                     <span>Open folder →</span>
                   </div>
                 </button>
@@ -925,7 +1200,76 @@ export function NotesView({
                 </button>
               </div>
 
-              {activePublicFile.kind === 'peer' ? (
+              {activePublicFile.kind === 'uploaded' ? (
+                <div className="overflow-y-auto py-4 space-y-4">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPublicProfile?.({
+                          uid: activePublicFile.doc.authorId,
+                          name: activePublicFile.doc.authorName,
+                          username: activePublicFile.doc.authorUsername,
+                          school: 'Ethiopian Scholar',
+                          avatarId: activePublicFile.doc.authorAvatarId || 'owl',
+                          grade: activePublicFile.grade,
+                          xp: 0,
+                          streak: 0,
+                        })
+                      }
+                      className="text-xs font-bold text-[#1899D6] hover:underline cursor-pointer"
+                    >
+                      Shared by {activePublicFile.doc.authorName} (@{activePublicFile.doc.authorUsername})
+                    </button>
+                    {state.uid === activePublicFile.doc.authorId && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePublicUploaded(activePublicFile.doc.noteId)}
+                        className="px-3 h-8 rounded-xl text-xs font-bold text-[#FF4B4B] hover:bg-[#FFDFE0] dark:hover:bg-[#3A191B] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#F7F7F7] dark:bg-[#131F24] border border-[#E5E5E5] dark:border-[#2F4651] text-sm font-semibold text-[#3C3C3C] dark:text-slate-100 whitespace-pre-line leading-relaxed">
+                    {activePublicFile.doc.body}
+                  </div>
+
+                  {activePublicFile.doc.imageDataUrl &&
+                    isSafeImageDataUrl(activePublicFile.doc.imageDataUrl) && (
+                      <img
+                        src={activePublicFile.doc.imageDataUrl}
+                        alt={activePublicFile.doc.title}
+                        className="w-full max-h-[420px] object-contain rounded-2xl border border-[#E5E5E5] dark:border-[#2F4651] bg-[#FAFAFA] dark:bg-[#131F24]"
+                      />
+                    )}
+
+                  {activePublicFile.doc.attachmentDataUrl &&
+                    activePublicFile.doc.attachmentName &&
+                    isSafeAttachmentDataUrl(activePublicFile.doc.attachmentDataUrl) && (
+                      <a
+                        href={activePublicFile.doc.attachmentDataUrl}
+                        download={sanitizeFilename(activePublicFile.doc.attachmentName)}
+                        className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 border-[#84D8FF] bg-[#EEF9FF] dark:bg-[#132934] text-xs font-bold text-[#0B5D86] dark:text-[#7DD3FC]"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Paperclip className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{activePublicFile.doc.attachmentName}</span>
+                          {activePublicFile.doc.attachmentSize ? (
+                            <span className="text-[10px] opacity-75 shrink-0">
+                              ({formatBytes(activePublicFile.doc.attachmentSize)})
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <Download className="w-4 h-4" /> Save
+                        </span>
+                      </a>
+                    )}
+                </div>
+              ) : activePublicFile.kind === 'peer' ? (
                 <div className="overflow-y-auto py-4 space-y-4">
                   <div className="flex items-center gap-2 text-xs font-bold text-[#777777] dark:text-slate-300">
                     <span>Shared by {activePublicFile.peerNote.authorName}</span>
@@ -1150,8 +1494,40 @@ export function NotesView({
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 rounded-2xl bg-[#FAFAFA] dark:bg-[#131F24] border border-[#E5E5E5] dark:border-[#2F4651] text-sm font-semibold text-[#3C3C3C] dark:text-slate-100 whitespace-pre-line leading-relaxed">
-                {activePrivateFile.body}
+              <div className="flex-1 overflow-y-auto space-y-3">
+                <div className="p-4 rounded-2xl bg-[#FAFAFA] dark:bg-[#131F24] border border-[#E5E5E5] dark:border-[#2F4651] text-sm font-semibold text-[#3C3C3C] dark:text-slate-100 whitespace-pre-line leading-relaxed">
+                  {activePrivateFile.body}
+                </div>
+                {activePrivateFile.imageDataUrl &&
+                  isSafeImageDataUrl(activePrivateFile.imageDataUrl) && (
+                    <img
+                      src={activePrivateFile.imageDataUrl}
+                      alt={activePrivateFile.title}
+                      className="w-full max-h-80 object-contain rounded-2xl border border-[#E5E5E5] dark:border-[#2F4651] bg-[#FAFAFA] dark:bg-[#131F24]"
+                    />
+                  )}
+                {activePrivateFile.attachmentDataUrl &&
+                  activePrivateFile.attachmentName &&
+                  isSafeAttachmentDataUrl(activePrivateFile.attachmentDataUrl) && (
+                    <a
+                      href={activePrivateFile.attachmentDataUrl}
+                      download={sanitizeFilename(activePrivateFile.attachmentName)}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 border-[#86EFAC] bg-[#F0FDF4] dark:bg-[#122618] text-xs font-bold text-[#166534] dark:text-[#86EFAC]"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{activePrivateFile.attachmentName}</span>
+                        {activePrivateFile.attachmentSize ? (
+                          <span className="text-[10px] opacity-75 shrink-0">
+                            ({formatBytes(activePrivateFile.attachmentSize)})
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <Download className="w-4 h-4" /> Save
+                      </span>
+                    </a>
+                  )}
               </div>
 
               <div className="flex items-center justify-between gap-2">
@@ -1177,7 +1553,7 @@ export function NotesView({
         )}
       </AnimatePresence>
 
-      {/* ==================== MODAL: CREATE / EDIT TEXT-ONLY PRIVATE NOTE ==================== */}
+      {/* ==================== MODAL: CREATE / UPLOAD PUBLIC OR PRIVATE NOTE ==================== */}
       <AnimatePresence>
         {composerOpen && (
           <motion.div
@@ -1192,15 +1568,15 @@ export function NotesView({
               animate={{y: 0, opacity: 1}}
               exit={{y: 44, opacity: 0}}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg bg-white dark:bg-[#1B2B32] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-3.5"
+              className="w-full max-w-lg bg-white dark:bg-[#1B2B32] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-3.5 max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-display font-bold text-xl text-[#3C3C3C] dark:text-white">
-                    {editingNoteId ? 'Edit Private Note File' : 'New Private Note File'}
+                    {editingNoteId ? 'Edit Study Note' : 'Upload Study Note'}
                   </h2>
                   <p className="text-[11px] font-semibold text-[#777777] dark:text-slate-400">
-                    Text-only study file (no images or file uploads allowed).
+                    Share publicly or save privately — attach photos or PDF/text/DOC files.
                   </p>
                 </div>
                 <button
@@ -1211,6 +1587,36 @@ export function NotesView({
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {/* Public vs Private Selector */}
+              {!editingNoteId && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#F3F4F6] dark:bg-[#131F24]">
+                  <button
+                    type="button"
+                    onClick={() => setDraftVisibility('private')}
+                    className={`h-9 rounded-xl text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      draftVisibility === 'private'
+                        ? 'bg-white dark:bg-[#24363F] text-[#2F7D00] dark:text-[#89E219] shadow-sm'
+                        : 'text-[#777777]'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Private (Only me)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftVisibility('public')}
+                    className={`h-9 rounded-xl text-xs font-display font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      draftVisibility === 'public'
+                        ? 'bg-white dark:bg-[#24363F] text-[#1899D6] dark:text-[#5FD0FF] shadow-sm'
+                        : 'text-[#777777]'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Public (Everyone)</span>
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
@@ -1233,25 +1639,104 @@ export function NotesView({
                 type="text"
                 value={draftTitle}
                 onChange={(e) => setDraftTitle(e.target.value)}
-                placeholder="File name (e.g. Unit 3 Motion Formulas)"
+                placeholder="Note title (e.g. Unit 3 Motion Formulas)"
                 className="w-full h-10 px-3.5 rounded-xl bg-[#F7F7F7] dark:bg-[#131F24] border border-[#E5E5E5] dark:border-[#2F4651] text-sm font-bold text-[#3C3C3C] dark:text-white"
               />
 
               <textarea
                 value={draftBody}
                 onChange={(e) => setDraftBody(e.target.value)}
-                placeholder="Write your formulas, summary, and exam reminders..."
-                rows={6}
+                placeholder="Write simple notes, key points, formulas, or examples..."
+                rows={5}
                 className="w-full p-3.5 rounded-xl bg-[#F7F7F7] dark:bg-[#131F24] border border-[#E5E5E5] dark:border-[#2F4651] text-sm font-semibold text-[#3C3C3C] dark:text-white resize-none"
               />
 
+              {/* Photo & File Upload Pickers */}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#F0F9FF] dark:bg-[#132934] border border-[#84D8FF] text-xs font-bold text-[#0B5D86] dark:text-[#7DD3FC] cursor-pointer">
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{draftImageDataUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handlePickNotePhoto}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#F0FDF4] dark:bg-[#122618] border border-[#86EFAC] text-xs font-bold text-[#166534] dark:text-[#86EFAC] cursor-pointer">
+                  <Paperclip className="w-4 h-4" />
+                  <span>{draftAttachment ? 'Replace File' : 'Upload File'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,.csv,.doc,.docx,.jpg,.jpeg,.png,.webp"
+                    onChange={handlePickNoteFile}
+                    className="hidden"
+                  />
+                </label>
+                <span className="text-[10px] font-semibold text-[#94A3B8]">
+                  PDF, TXT, DOC, JPG, PNG (≤ 360 KB)
+                </span>
+              </div>
+
+              {draftImageDataUrl && (
+                <div className="relative rounded-2xl overflow-hidden border border-[#E5E5E5] dark:border-[#2F4651]">
+                  <img
+                    src={draftImageDataUrl}
+                    alt="Note attachment preview"
+                    className="w-full max-h-44 object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDraftImageDataUrl('')}
+                    aria-label="Remove photo"
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {draftAttachment && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F0FDF4] dark:bg-[#122618] border border-[#86EFAC] text-xs font-bold text-[#166534] dark:text-[#86EFAC]">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{draftAttachment.attachmentName}</span>
+                    <span className="text-[10px] opacity-75 shrink-0">
+                      ({formatBytes(draftAttachment.attachmentSize)})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDraftAttachment(null)}
+                    aria-label="Remove file"
+                    className="text-[#166534] dark:text-[#86EFAC] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {draftError && (
+                <p className="text-xs font-bold text-[#FF4B4B]">{draftError}</p>
+              )}
+
               <button
                 type="button"
-                disabled={!draftTitle.trim() || !draftBody.trim()}
-                onClick={handleSavePrivateNote}
-                className="btn-3d btn-3d-green w-full h-11 rounded-2xl font-display font-bold text-sm cursor-pointer disabled:opacity-50"
+                disabled={savingNote || !draftTitle.trim()}
+                onClick={() => void handleSaveNote()}
+                className={`btn-3d w-full h-11 rounded-2xl font-display font-bold text-sm cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2 ${
+                  draftVisibility === 'public' ? 'btn-3d-blue' : 'btn-3d-green'
+                }`}
               >
-                {editingNoteId ? 'Save Changes' : 'Save Private Note File'}
+                {savingNote && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {editingNoteId
+                    ? 'Save Changes'
+                    : draftVisibility === 'public'
+                      ? 'Publish Public Note'
+                      : 'Save Private Note'}
+                </span>
               </button>
             </motion.div>
           </motion.div>
